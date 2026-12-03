@@ -1,0 +1,14 @@
+{{velocity}}
+#set ($doc = $xwiki.getDocument("${request.wiki}:Backlinks.WebHome"))
+#set ($relation = $doc.getObject('ProjectManagement.Code.RelationClass', 'workItem', $request.workPackage))
+#if (!$relation)
+#set ($relation = $doc.newObject('ProjectManagement.Code.RelationClass'))
+#end
+#set ($discard = $relation.set('client', 'openproject'))
+#set ($discard = $relation.set('workItem', $request.workPackage))
+#set ($discard = $relation.set('clientParams', $request.instance))
+#set ($discard = $doc.setTitle("Backlink to work package $request.workPackage"))
+#set ($discard = $doc.setContent('Page that links an OpenProject work package from XWiki.'))
+#set ($discard = $doc.save('e2e backlink'))
+backlink page=$doc.documentReference relation=$relation.number
+{{/velocity}}

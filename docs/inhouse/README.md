@@ -65,4 +65,4 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 
 ## XWiki 연동
 
-[XWiki 쪽 빌드와 확인 결과](xwiki-project-management.md)를 보세요.
+[XWiki 쪽 빌드](xwiki-project-management.md)와 [Docker E2E 절차와 결과](xwiki-e2e/README.md)를 보세요.

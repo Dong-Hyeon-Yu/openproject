@@ -8,7 +8,7 @@
 - `project-management-openproject-api`와 의존 모듈(compat, api, livedata, presets-api, macro, relations-api)은
   XWiki 18.4.8을 대상으로 빌드됩니다. 단, 소스 패치 3줄과 빌드 옵션이 필요합니다.
 - 단위 테스트는 그대로 통과하지 않습니다. 원인은 테스트 classpath이고, 제품 코드의 실패는 아닙니다(아래 "테스트" 참고).
-- 실제 XWiki 18.4.8 위에서 설치하고 동작을 확인하지는 못했습니다(아래 "검증하지 못한 것" 참고).
+- XWiki 18.4.8에 설치해 OpenProject와 연동되는 것을 확인했습니다. 역참조만 `-ui` 없이 동작하지 않습니다([E2E 결과](xwiki-e2e/README.md)).
 
 ## 준비물
 
@@ -84,14 +84,11 @@ mvn -pl project-management-openproject/project-management-openproject-api -am in
 
 subwiki별 검색·링크·생성은 `/rest/wikis`와 `docRef`의 wiki 부분으로 구분됩니다.
 
-## 검증하지 못한 것
+## 런타임 확인
 
-Docker로 XWiki 18.4.8, subwiki 2개, 이 OpenProject를 띄워 OAuth 연결과 subwiki별 검색·링크·생성을 확인하는 단계는 하지 못했습니다.
-작업 환경의 사용자가 `docker` 그룹에 없어 Docker 소켓에 접근할 수 없었습니다.
-확인이 필요한 위험은 다음과 같습니다.
+[xwiki-e2e](xwiki-e2e/README.md)에 재현 가능한 compose 파일과 절차, 결과가 있습니다.
+앞서 꼽은 위험은 이렇게 확인됐습니다.
 
-- `-api` JAR만 설치했을 때 `/rest/openproject/*`가 동작하는지. 일부 코드가 `-ui` XAR에 있는 `OpenProject.Code.*` 클래스 문서를 읽습니다.
-- `project-management-api`가 선언한 `jsr311-api`(JAX-RS 1)가 Extension Manager 설치 때 XWiki 18의 JAX-RS 2.1과 충돌하는지.
-
-업스트림 저장소의 `project-management-test-docker`에 XWiki와 OpenProject를 함께 띄우는 기능 테스트가 있습니다.
-런타임 확인은 이것을 18.4.8로 돌리는 것부터 시작하는 편이 빠릅니다.
+- `-api` JAR만 설치해도 `/rest/openproject/*`의 메타데이터, 문서 조회·생성, ancestors, 링크 조회가 동작합니다.
+  역참조 조회의 `instance` 필터만 `-ui`의 `OpenProject.Code.OpenProjectConfiguration`에 기대고, 없으면 아무것도 찾지 못합니다.
+- `jsr311-api`(JAX-RS 1) 의존성은 Extension Manager 설치를 막지 않았고, REST 리소스도 XWiki 18의 JAX-RS 2.1에서 동작합니다.

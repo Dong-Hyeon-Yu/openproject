@@ -1,0 +1,84 @@
+name: inhouse-xwiki-e2e
+
+services:
+  xwiki-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: xwiki
+      POSTGRES_PASSWORD: xwiki
+      POSTGRES_DB: xwiki
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8
+    volumes:
+      - xwiki-db:/var/lib/postgresql/data
+
+  xwiki:
+    image: xwiki:18.4.8-postgres-tomcat
+    depends_on: [xwiki-db]
+    entrypoint: ["/inhouse/xwiki-entrypoint.sh"]
+    command: ["xwiki"]
+    environment:
+      DB_USER: xwiki
+      DB_PASSWORD: xwiki
+      DB_HOST: xwiki-db
+      XWIKI_SUPERADMIN_PASSWORD: ${XWIKI_SUPERADMIN_PASSWORD:-superadmin-e2e}
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./xwiki-entrypoint.sh:/inhouse/xwiki-entrypoint.sh:ro
+      - ${PM_MAVEN_REPO:?set PM_MAVEN_REPO to the local Maven repository holding project-management 1.5.2-inhouse.1}:/maven-repo:ro
+      - xwiki-data:/usr/local/xwiki
+
+  openproject:
+    image: openproject/openproject:18.0.0
+    environment:
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?run ./run-e2e.sh once to create .env}
+      OPENPROJECT_HOST__NAME: localhost:8082
+      OPENPROJECT_HTTPS: "false"
+      OPENPROJECT_DEFAULT__LANGUAGE: en
+      OPENPROJECT_SEED__ADMIN__USER__PASSWORD: ${OPENPROJECT_ADMIN_PASSWORD:-admin-e2e-password}
+      OPENPROJECT_SEED__ADMIN__USER__PASSWORD__RESET: "false"
+      OPENPROJECT_SSRF__PROTECTION__IP__ALLOWLIST: "127.0.0.1 ::1"
+      OPENPROJECT_UNLOCKED__FEATURES: xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values
+      OPENPROJECT_WIKI__PROVIDERS: >-
+        [{"type": "xwiki", "name": "XWiki e2e", "url": "http://localhost:8081",
+          "openproject_oauth": {"client_id": "xwiki", "client_secret": "xwiki-e2e-secret-0123456789"},
+          "xwiki_oauth": {"client_id": "openproject", "client_secret": "openproject-e2e-secret-0123456789"}}]
+    ports:
+      - "8082:80"
+    volumes:
+      - ../../../app/models/enterprise_token.rb:/app/app/models/enterprise_token.rb:ro
+      - ../../../config/constants/settings/definition.rb:/app/config/constants/settings/definition.rb:ro
+      - openproject-pgdata:/var/openproject/pgdata
+      - openproject-assets:/var/openproject/assets
+
+  openproject-sees-xwiki:
+    image: alpine/socat:1.8.0.1
+    network_mode: service:openproject
+    restart: unless-stopped
+    command: ["TCP6-LISTEN:8081,ipv6only=0,fork,reuseaddr", "TCP:xwiki:8080"]
+
+  xwiki-sees-openproject:
+    image: alpine/socat:1.8.0.1
+    network_mode: service:xwiki
+    restart: unless-stopped
+    command: ["TCP6-LISTEN:8082,ipv6only=0,fork,reuseaddr", "TCP:openproject:80"]
+
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.49.1-noble
+    profiles: [e2e]
+    network_mode: host
+    working_dir: /tmp
+    environment:
+      OP_URL: http://localhost:8082
+      OP_PASSWORD: ${OPENPROJECT_ADMIN_PASSWORD:-admin-e2e-password}
+      XWIKI_PASSWORD: ${XWIKI_USER_PASSWORD:-alice-e2e-password}
+      SHOTS: /work/shots
+    volumes:
+      - ./:/work
+    command: ["bash", "-c", "npm i -s playwright@1.49.1 > /dev/null && cp /work/oauth-connect.mjs . && node oauth-connect.mjs"]
+
+volumes:
+  xwiki-db:
+  xwiki-data:
+  openproject-pgdata:
+  openproject-assets:

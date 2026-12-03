@@ -1,0 +1,31 @@
+{{velocity}}
+#foreach ($wikiId in ['teama', 'teamb'])
+#if ($services.wiki.exists($wikiId))
+wiki $wikiId exists
+#else
+#set ($descriptor = $services.wiki.createWiki($wikiId, $wikiId, 'xwiki:XWiki.superadmin', true))
+wiki $wikiId created=$!descriptor.id error=$!services.wiki.lastError
+#end
+#end
+#set ($user = $request.user)
+#if ($xwiki.exists("XWiki.$user"))
+user $user exists
+#else
+#set ($props = {'password': $request.password, 'first_name': $user, 'email': "${user}@example.com", 'active': '1'})
+#set ($rc = $xwiki.xWiki.createUser($user, $props, $xcontext.context))
+user $user created rc=$rc
+#end
+#set ($clients = $xwiki.getDocument('XWiki.OIDC.Provider.Clients'))
+#set ($client = $clients.getObject('XWiki.OIDC.Provider.ClientClass', 'id', $request.clientId))
+#if (!$client)
+#set ($client = $clients.newObject('XWiki.OIDC.Provider.ClientClass'))
+#end
+#set ($discard = $client.set('id', $request.clientId))
+#set ($discard = $client.set('secret', $request.clientSecret))
+#set ($discard = $client.set('redirectURIs', $request.redirectUri))
+#set ($discard = $client.set('enabled', 1))
+#set ($discard = $clients.save('Register the OpenProject OIDC client'))
+client $request.clientId registered on $clients.documentReference
+#set ($discard = $services.security.authService.setAuthService('oidc-provider-bridge'))
+authService=$services.security.authService.authService.id
+{{/velocity}}
