@@ -1,0 +1,20 @@
+{{velocity output="false"}}
+#set ($job = $services.extension.install($request.id, $request.version, $NULL))
+#if ($job)
+  #set ($discard = $job.join())
+  #set ($state = $job.status.state)
+#else
+  #set ($state = "NOT_STARTED: $services.extension.lastError")
+#end
+{{/velocity}}
+
+{{velocity}}
+state=$state
+#if ($job)
+#foreach ($event in $job.status.logTail.getLogEvents(0, -1))
+#if ($event.level.toString() == 'ERROR' || $event.level.toString() == 'WARN')
+$event.level $event.formattedMessage
+#end
+#end
+#end
+{{/velocity}}

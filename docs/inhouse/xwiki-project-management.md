@@ -6,9 +6,9 @@
 ## 결론
 
 - `project-management-openproject-api`와 의존 모듈(compat, api, livedata, presets-api, macro, relations-api)은
-  XWiki 18.4.8을 대상으로 빌드됩니다. 단, 소스 패치 3줄과 빌드 옵션이 필요합니다.
+  XWiki 18.4.8을 대상으로 빌드됩니다. 단, 소스 패치와 빌드 옵션이 필요합니다.
 - 단위 테스트는 그대로 통과하지 않습니다. 원인은 테스트 classpath이고, 제품 코드의 실패는 아닙니다(아래 "테스트" 참고).
-- 실제 XWiki 18.4.8 위에서 설치하고 동작을 확인하지는 못했습니다(아래 "검증하지 못한 것" 참고).
+- XWiki 18.4.8에 설치해 OpenProject와 연동되는 것을 확인했습니다. 역참조를 포함해 `-ui` 없이 동작합니다([E2E 결과](xwiki-e2e/README.md)).
 
 ## 준비물
 
@@ -27,6 +27,10 @@
    SolrJ의 `ClientUtils.escapeQueryChars`로 바꿉니다. 이 함수는 공백과 `;`도 이스케이프하는데, `*값*` 와일드카드 안에서는 이 편이 안전합니다.
 3. `StyleSetupJobSchedulerListener`: XWiki 18.4.8의 스케줄러 API는 Quartz `SchedulerException`을 던지지 않습니다.
    `catch`에서 그 예외를 뺍니다.
+4. `BaseOpenProjectWikiSearchResource.maybeAddInstanceFilter`: `instance` 필터 값마다 와일드카드에 구문 검색을 더합니다.
+   `-ui`가 없으면 OpenProject의 installation UUID로 직접 검색하는데, 하이픈이 든 UUID는 와일드카드로 찾을 수 없습니다.
+   이 패치가 없으면 OpenProject에서 역참조(XWiki 페이지가 가리키는 작업 패키지)가 비어 보입니다.
+   자세한 원인은 [E2E 문서](xwiki-e2e/README.md#역참조에-커넥터-패치가-필요한-이유)에 있습니다.
 
 ## 빌드
 
@@ -34,6 +38,7 @@
 git clone https://github.com/xwikisas/project-management.git
 cd project-management
 git apply /path/to/openproject/docs/inhouse/xwiki-project-management-18.4.8.patch
+mvn versions:set -DnewVersion=1.5.2-inhouse.2 -DgenerateBackupPoms=false
 
 mvn -pl project-management-openproject/project-management-openproject-api -am install \
   -Dmaven.test.skip=true -Dxwiki.spoon.skip=true -Dxwiki.revapi.skip=true \
@@ -41,7 +46,10 @@ mvn -pl project-management-openproject/project-management-openproject-api -am in
   -Dxwiki.enforcer.enforce-jaxrs1.skip=true -Dxwiki.enforcer.enforce-open-json.skip=true
 ```
 
-결과물: `project-management-openproject/project-management-openproject-api/target/project-management-openproject-api-1.5.2-SNAPSHOT.jar`.
+결과물: `project-management-openproject/project-management-openproject-api/target/project-management-openproject-api-1.5.2-inhouse.2.jar`.
+
+버전을 바꾸는 이유: extensions.xwiki.org 스토어에 패치하지 않은 `1.5.2-SNAPSHOT`이 있어, 같은 버전이면 Extension Manager가 그쪽을 고를 수 있습니다.
+패치를 바꾸면 끝자리(`inhouse.N`)를 올립니다. 같은 버전을 다시 설치하면 XWiki가 이미 설치된 JAR을 그대로 씁니다.
 
 옵션이 필요한 이유:
 
@@ -84,14 +92,11 @@ mvn -pl project-management-openproject/project-management-openproject-api -am in
 
 subwiki별 검색·링크·생성은 `/rest/wikis`와 `docRef`의 wiki 부분으로 구분됩니다.
 
-## 검증하지 못한 것
+## 런타임 확인
 
-Docker로 XWiki 18.4.8, subwiki 2개, 이 OpenProject를 띄워 OAuth 연결과 subwiki별 검색·링크·생성을 확인하는 단계는 하지 못했습니다.
-작업 환경의 사용자가 `docker` 그룹에 없어 Docker 소켓에 접근할 수 없었습니다.
-확인이 필요한 위험은 다음과 같습니다.
+[xwiki-e2e](xwiki-e2e/README.md)에 재현 가능한 compose 파일과 절차, 결과가 있습니다.
+앞서 꼽은 위험은 이렇게 확인됐습니다.
 
-- `-api` JAR만 설치했을 때 `/rest/openproject/*`가 동작하는지. 일부 코드가 `-ui` XAR에 있는 `OpenProject.Code.*` 클래스 문서를 읽습니다.
-- `project-management-api`가 선언한 `jsr311-api`(JAX-RS 1)가 Extension Manager 설치 때 XWiki 18의 JAX-RS 2.1과 충돌하는지.
-
-업스트림 저장소의 `project-management-test-docker`에 XWiki와 OpenProject를 함께 띄우는 기능 테스트가 있습니다.
-런타임 확인은 이것을 18.4.8로 돌리는 것부터 시작하는 편이 빠릅니다.
+- `-api` JAR만 설치해도 `/rest/openproject/*`의 메타데이터, 문서 조회·생성, ancestors, 링크 조회가 동작합니다.
+  역참조 조회의 `instance` 필터만 `-ui`의 `OpenProject.Code.OpenProjectConfiguration`에 기대고, 소스 패치 4번으로 `-ui` 없이도 찾습니다.
+- `jsr311-api`(JAX-RS 1) 의존성은 Extension Manager 설치를 막지 않았고, REST 리소스도 XWiki 18의 JAX-RS 2.1에서 동작합니다.

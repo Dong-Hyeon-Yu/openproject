@@ -34,7 +34,7 @@ index c11a0995..58976337 100644
                  DOC_SCHEDULER_JOB, connectionAuthor, ExceptionUtils.getRootCauseMessage(e));
          }
 diff --git a/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java b/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java
-index 6e5494bc..ccfd2a9a 100644
+index 6e5494bc..3d806512 100644
 --- a/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java
 +++ b/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java
 @@ -27,7 +27,7 @@ import javax.inject.Inject;
@@ -46,12 +46,34 @@ index 6e5494bc..ccfd2a9a 100644
  import org.xwiki.rest.XWikiRestException;
  import org.xwiki.rest.internal.Utils;
  import org.xwiki.rest.internal.resources.BaseSearchResult;
-@@ -110,7 +110,7 @@ public class BaseOpenProjectWikiSearchResource extends BaseSearchResult
+@@ -52,6 +52,8 @@ public class BaseOpenProjectWikiSearchResource extends BaseSearchResult
+ 
+     private static final String ANY_MATCH = "*";
+ 
++    private static final String QUOTE = "\"";
++
+     @Inject
+     @Named("solr")
+     protected SearchSource solrSearch;
+@@ -110,10 +112,20 @@ public class BaseOpenProjectWikiSearchResource extends BaseSearchResult
          }
  
          query.append(String.format(" AND property.%s.%s:(%s)", className, property,
 -            matchingConnections.stream().map(c -> ANY_MATCH + SolrQueryParser.escape(c) + ANY_MATCH)
-+            matchingConnections.stream().map(c -> ANY_MATCH + ClientUtils.escapeQueryChars(c) + ANY_MATCH)
++            matchingConnections.stream().map(BaseOpenProjectWikiSearchResource::matchAnywhere)
                  .collect(Collectors.joining(" "))));
      }
  
++    /**
++     * Solr splits the property value into tokens, so a wildcard over a value with a hyphen, such as an instance UUID,
++     * never matches. The phrase matches the same tokens in order.
++     */
++    private static String matchAnywhere(String value)
++    {
++        String phrase = value.replaceAll("[\\\\\"]", "\\\\$0");
++        return ANY_MATCH + ClientUtils.escapeQueryChars(value) + ANY_MATCH + " " + QUOTE + phrase + QUOTE;
++    }
++
+     protected List<String> getMatchingConnections(String filterInstance)
+     {
+         List<String> matchingConnections = openProjectConfiguration.getOpenProjectConnections().stream()
