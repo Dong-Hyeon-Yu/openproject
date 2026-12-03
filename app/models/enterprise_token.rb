@@ -54,7 +54,12 @@ class EnterpriseToken < ApplicationRecord
     end
 
     def allows_to?(feature)
-      active_tokens.any? { |token| Authorization::EnterpriseService.new(token).call(feature).result }
+      unlocked_features.include?(feature.to_s) ||
+        active_tokens.any? { |token| Authorization::EnterpriseService.new(token).call(feature).result }
+    end
+
+    def unlocked_features
+      Array(OpenProject::Configuration.unlocked_features).flat_map { it.to_s.split(/[\s,]+/) }.compact_blank
     end
 
     def active?

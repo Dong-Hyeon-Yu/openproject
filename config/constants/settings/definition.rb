@@ -484,6 +484,13 @@ module Settings
         description: "Hide the Enterprise enterprise banners",
         default: false
       },
+      unlocked_features: {
+        description: "Enterprise features enabled without a token, " \
+                     "e.g. OPENPROJECT_UNLOCKED__FEATURES=\"xwiki_integration,resource_management\"",
+        format: :array,
+        default: [],
+        writable: false
+      },
       enable_internal_assets_server: {
         description: "Serve assets through the Rails internal asset server",
         default: false,
