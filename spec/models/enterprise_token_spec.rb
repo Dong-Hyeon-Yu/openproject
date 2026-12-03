@@ -90,6 +90,32 @@ RSpec.describe EnterpriseToken do
     end
   end
 
+  describe ".allows_to? with unlocked_features" do
+    context "without a token and without unlocked features" do
+      it "denies the feature" do
+        expect(described_class.allows_to?(:resource_management)).to be(false)
+      end
+    end
+
+    context "without a token and with the feature unlocked",
+            with_config: { unlocked_features: %w[xwiki_integration resource_management] } do
+      it "allows the unlocked features only" do
+        expect(described_class.allows_to?(:xwiki_integration)).to be(true)
+        expect(described_class.allows_to?("resource_management")).to be(true)
+        expect(described_class.allows_to?(:calculated_values)).to be(false)
+      end
+    end
+
+    context "with a comma separated value as passed through the environment",
+            with_config: { unlocked_features: ["time_entry_time_restrictions,calculated_values"] } do
+      it "allows each listed feature" do
+        expect(described_class.allows_to?(:time_entry_time_restrictions)).to be(true)
+        expect(described_class.allows_to?(:calculated_values)).to be(true)
+        expect(described_class.allows_to?(:xwiki_integration)).to be(false)
+      end
+    end
+  end
+
   describe ".user_limit" do
     context "without any tokens" do
       it "returns `nil` (unlimited)" do

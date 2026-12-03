@@ -1,0 +1,68 @@
+# 사내 포크 운영
+
+이 포크는 업스트림 `opf/openproject`의 안정 릴리스 태그를 기준으로 사내 패치를 얹어 운영합니다.
+기준 브랜치는 `inhouse`이고, 첫 기준점은 `v18.0.0`입니다.
+
+## 토큰 없이 여는 Enterprise 기능
+
+`OPENPROJECT_UNLOCKED__FEATURES`에 기능 이름을 쉼표나 공백으로 나열합니다.
+목록에 든 기능은 `EnterpriseToken.allows_to?`가 토큰 없이 `true`를 반환합니다.
+
+```shell
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values"
+```
+
+- 패치는 `app/models/enterprise_token.rb`와 `config/constants/settings/definition.rb`의 `unlocked_features` 정의 두 곳뿐입니다.
+- 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
+- 프런트엔드가 받는 `/api/v3/configuration`의 `availableFeatures`에는 들어가지 않습니다.
+  위 네 기능은 프런트엔드에서 그 값으로 막지 않으므로 영향이 없습니다.
+  다른 기능을 추가할 때는 `frontend/src/app/core/enterprise/banners.service.ts`를 거치는지 먼저 확인하세요.
+
+## 사내 패치를 지키는 spec 묶음
+
+`script/inhouse/spec_bundle`이 spec 파일 목록을 출력합니다.
+`.github/workflows/inhouse-specs.yml`이 `inhouse`로 가는 PR마다 이 목록을 GitHub 호스트 러너에서 실행합니다.
+Feature(브라우저) spec은 뺐습니다.
+
+```shell
+bundle exec rspec $(script/inhouse/spec_bundle)
+```
+
+## 업스트림 자동 병합
+
+`.github/workflows/upstream-sync.yml`이 매주 월요일 01:00 UTC와 수동 실행 때 다음을 합니다.
+
+1. `script/inhouse/upstream_merge`가 업스트림의 가장 새로운 `v18.x.y` 태그를 찾습니다.
+   이미 `inhouse`에 들어 있거나 `sync/<tag>` 브랜치가 있으면 아무것도 하지 않습니다.
+2. `inhouse`에서 `sync/<tag>`를 만들고 태그를 병합합니다.
+3. 충돌이 나면 `anthropics/claude-code-action@v1`이 해결합니다. 사내 패치의 의도는 유지하고 나머지는 업스트림을 따릅니다.
+4. spec 묶음을 실행하고, 결과와 상관없이 결과를 본문에 적은 PR을 엽니다. 병합은 사람이 합니다.
+
+필요한 설정:
+
+- 저장소 secret `ANTHROPIC_API_KEY`
+- 저장소 secret `UPSTREAM_SYNC_TOKEN`: 이 저장소에 대해 Contents, Workflows, Pull requests 쓰기 권한이 있는 fine-grained PAT.
+  업스트림 병합에는 `.github/workflows` 변경이 섞이는데, `GITHUB_TOKEN`으로는 그런 커밋을 push할 수 없습니다.
+- 저장소 기본 브랜치를 `inhouse`로 바꾸기. GitHub는 schedule과 수동 실행을 기본 브랜치에 있는 워크플로에서만 돌립니다.
+
+## 업스트림 워크플로 정리 제안
+
+업스트림 워크플로 대부분은 `github.repository_owner == 'opf'` 조건으로 포크에서 건너뜁니다.
+조건 없이 포크에서 도는 것은 아래와 같습니다.
+파일을 지우면 업스트림 병합마다 충돌이 나므로, `gh workflow disable <file>`로 저장소 설정에서 끄는 것을 제안합니다.
+이 설정은 병합과 상관없이 유지됩니다.
+
+| 워크플로 | 포크에서의 상태 | 제안 |
+| --- | --- | --- |
+| `ai-involvement-check.yml`, `cla.yml`, `label-contribution.yml` | `pull_request_target`, 매번 startup_failure | 끄기 |
+| `dependency-review.yml` | Dependency graph가 꺼져 있어 실패 | 끄기, 또는 Settings에서 Dependency graph 켜기 |
+| `work-package-check.yml`, `danger.yml` | 업스트림 PR 규칙 검사 | 끄기 |
+| `hocuspocus-*.yml`, `blocknote-extensions-test.yml` | 해당 경로를 바꿀 때만 실행 | 유지 |
+| `rubocop-core.yml`, `erb-lint-core.yml`, `eslint-core.yml`, `typos-core.yml`, `yamllint-core.yml` | 린트, 정상 동작 | 유지 |
+| `migrate-without-optional-extensions.yml`, `test-frontend-unit.yml` | `dev`/`release/*` push에서만 실행 | 유지 |
+
+`test-core.yml`(전체 테스트)은 업스트림 전용 runs-on 러너를 쓰고 `opf` 조건으로 건너뛰므로, 포크에서는 `inhouse-specs.yml`이 대신합니다.
+
+## XWiki 연동
+
+[XWiki 쪽 빌드와 확인 결과](xwiki-project-management.md)를 보세요.

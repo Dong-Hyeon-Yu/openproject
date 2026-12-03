@@ -1,0 +1,57 @@
+diff --git a/pom.xml b/pom.xml
+index 043704a3..6a677f66 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -33,6 +33,9 @@
+   <name>Project Management - Parent POM</name>
+   <properties>
+     <xwikipro.commons.version>1.5.0</xwikipro.commons.version>
++    <commons.version>18.4.8</commons.version>
++    <rendering.version>18.4.8</rendering.version>
++    <platform.version>18.4.8</platform.version>
+     <licensing.version>1.33.1</licensing.version>
+     <urlshortener.version>1.5.1</urlshortener.version>
+     <fullcalendar.version>2.5.5</fullcalendar.version>
+diff --git a/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/listener/StyleSetupJobSchedulerListener.java b/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/listener/StyleSetupJobSchedulerListener.java
+index c11a0995..58976337 100644
+--- a/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/listener/StyleSetupJobSchedulerListener.java
++++ b/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/listener/StyleSetupJobSchedulerListener.java
+@@ -27,7 +27,6 @@ import javax.inject.Named;
+ import javax.inject.Singleton;
+ 
+ import org.apache.commons.lang3.exception.ExceptionUtils;
+-import org.quartz.SchedulerException;
+ import org.quartz.Trigger;
+ import org.slf4j.Logger;
+ import org.xwiki.component.annotation.Component;
+@@ -169,7 +168,7 @@ public class StyleSetupJobSchedulerListener extends AbstractEventListener
+             // Generate the styles of the saved connection now rather than at the next scheduled run. The job runs in a
+             // scheduler thread, so the save isn't delayed by the requests to OpenProject, nor failed by their errors.
+             scheduler.triggerJob(job, context);
+-        } catch (XWikiException | SchedulerException e) {
++        } catch (XWikiException e) {
+             this.logger.warn("Failed to update or trigger the job [{}] for the connection author [{}]. Cause: [{}].",
+                 DOC_SCHEDULER_JOB, connectionAuthor, ExceptionUtils.getRootCauseMessage(e));
+         }
+diff --git a/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java b/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java
+index 6e5494bc..ccfd2a9a 100644
+--- a/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java
++++ b/project-management-openproject/project-management-openproject-api/src/main/java/com/xwiki/projectmanagement/openproject/internal/rest/BaseOpenProjectWikiSearchResource.java
+@@ -27,7 +27,7 @@ import javax.inject.Inject;
+ import javax.inject.Named;
+ 
+ import org.apache.commons.lang3.StringUtils;
+-import org.apache.solr.search.SolrQueryParser;
++import org.apache.solr.client.solrj.util.ClientUtils;
+ import org.xwiki.rest.XWikiRestException;
+ import org.xwiki.rest.internal.Utils;
+ import org.xwiki.rest.internal.resources.BaseSearchResult;
+@@ -110,7 +110,7 @@ public class BaseOpenProjectWikiSearchResource extends BaseSearchResult
+         }
+ 
+         query.append(String.format(" AND property.%s.%s:(%s)", className, property,
+-            matchingConnections.stream().map(c -> ANY_MATCH + SolrQueryParser.escape(c) + ANY_MATCH)
++            matchingConnections.stream().map(c -> ANY_MATCH + ClientUtils.escapeQueryChars(c) + ANY_MATCH)
+                 .collect(Collectors.joining(" "))));
+     }
+ 

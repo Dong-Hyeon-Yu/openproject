@@ -1,0 +1,63 @@
+name: "In-house spec bundle"
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to test
+        type: string
+        required: false
+  pull_request:
+    branches:
+      - inhouse
+
+permissions:
+  contents: read
+
+jobs:
+  specs:
+    name: In-house spec bundle
+    if: github.repository_owner != 'opf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DOCKER_BUILDKIT: 1
+      CI_RETRY_COUNT: 2
+      CI_JOBS: 4
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Cache GEM
+        uses: actions/cache@v6.1.0
+        with:
+          path: cache/bundle
+          key: gem-trixie-${{ hashFiles('.ruby-version') }}-${{ hashFiles('Gemfile.lock') }}
+          restore-keys: |
+            gem-trixie-${{ hashFiles('.ruby-version') }}-
+      - name: Cache NPM
+        uses: actions/cache@v6.1.0
+        with:
+          path: cache/node
+          key: node-${{ hashFiles('package.json', 'frontend/package-lock.json') }}
+          restore-keys: |
+            node-
+      - name: Cache ANGULAR
+        uses: actions/cache@v6.1.0
+        with:
+          path: cache/angular
+          key: angular-${{ hashFiles('package.json', 'frontend/package-lock.json') }}
+          restore-keys: |
+            angular-
+      - name: Build
+        run: bin/ci setup-tests
+      - name: Run spec bundle
+        run: |
+          bin/ci bash -c 'reset_dbs && bundle exec turbo_tests --verbose -n "$JOBS" $(script/inhouse/spec_bundle)'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
