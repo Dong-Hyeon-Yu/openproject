@@ -67,15 +67,10 @@ puts "#{results['linked pages resolve'] == :ok ? 'OK  ' : 'FAIL'} linked pages r
 
 backlinks = Wikis::PageLinkService.new.referencing_wiki_page_references_for(linkable: work_package)
 backlinks.each { |b| puts "     backlink: #{b.inspect[0, 200]}" }
-if backlinks.any?
-  results["backlinks from xwiki"] = :ok
-  puts "OK   backlinks from xwiki (#{backlinks.size})"
-else
-  results["backlinks from xwiki"] = :gap
-  puts "GAP  backlinks from xwiki: needs an XWiki connection for this OpenProject (OpenProjectConnectionClass, -ui package)"
-end
+results["backlinks from xwiki"] = backlinks.any? ? :ok : :failed
+puts "#{backlinks.any? ? 'OK  ' : 'FAIL'} backlinks from xwiki (#{backlinks.size})"
 
 puts
-puts "SUMMARY #{results.count { |_, v| v == :ok }}/#{results.size} passed, #{results.count { |_, v| v == :gap }} known gap"
+puts "SUMMARY #{results.count { |_, v| v == :ok }}/#{results.size} passed"
 results.each { |name, state| puts "  #{state.to_s.upcase.ljust(6)} #{name}" }
 exit(results.values.none?(:failed) ? 0 : 1)

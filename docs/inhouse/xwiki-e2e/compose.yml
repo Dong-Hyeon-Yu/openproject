@@ -25,7 +25,7 @@ services:
       - "8081:8080"
     volumes:
       - ./xwiki-entrypoint.sh:/inhouse/xwiki-entrypoint.sh:ro
-      - ${PM_MAVEN_REPO:?set PM_MAVEN_REPO to the local Maven repository holding project-management 1.5.2-inhouse.1}:/maven-repo:ro
+      - ${PM_MAVEN_REPO:?set PM_MAVEN_REPO to the local Maven repository holding project-management 1.5.2-inhouse.2}:/maven-repo:ro
       - xwiki-data:/usr/local/xwiki
 
   openproject:

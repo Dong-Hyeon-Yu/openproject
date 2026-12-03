@@ -10,11 +10,11 @@ Docker로 아래를 띄우고 OpenProject의 XWiki 연동을 처음부터 끝까
 
 - Docker Compose v2, `curl`, `python3`, `openssl`
 - 호스트 포트 8081(XWiki), 8082(OpenProject)
-- 버전을 `1.5.2-inhouse.1`로 바꿔 빌드한 커넥터가 든 로컬 Maven 저장소.
+- 버전을 `1.5.2-inhouse.2`로 바꿔 빌드한 커넥터가 든 로컬 Maven 저장소.
   [빌드 문서](../xwiki-project-management.md)의 패치를 적용한 뒤 실행합니다.
 
   ```shell
-  mvn versions:set -DnewVersion=1.5.2-inhouse.1 -DgenerateBackupPoms=false
+  mvn versions:set -DnewVersion=1.5.2-inhouse.2 -DgenerateBackupPoms=false
   mvn -Dmaven.repo.local=$HOME/pm-m2 -pl project-management-openproject/project-management-openproject-api -am install \
     -Dmaven.test.skip=true -Dxwiki.spoon.skip=true -Dxwiki.revapi.skip=true \
     -Dxwiki.enforcer.skip=true -Dxwiki.enforcer.enforce-jaxb.skip=true \
@@ -35,7 +35,7 @@ PM_MAVEN_REPO=$HOME/pm-m2 ./run-e2e.sh
 - XWiki와 OpenProject 첫 기동에 몇 분 걸립니다.
 - 스크립트는 여러 번 돌려도 같은 상태로 수렴합니다.
   처음부터 다시 하려면 `docker compose down -v`를 먼저 실행합니다.
-- 마지막에 `SUMMARY n/m passed, k known gap`을 출력합니다. `FAIL`이 하나라도 있으면 종료 코드가 1입니다.
+- 마지막에 `SUMMARY n/m passed`를 출력합니다. `FAIL`이 하나라도 있으면 종료 코드가 1입니다.
 
 계정:
 
@@ -53,7 +53,7 @@ PM_MAVEN_REPO=$HOME/pm-m2 ./run-e2e.sh
    - [install-page.xwiki](install-page.xwiki): Extension Manager로 확장을 farm 범위에 설치합니다.
    - [setup-page.xwiki](setup-page.xwiki): subwiki, 사용자 alice, OIDC 클라이언트를 만들고 Bearer 인증을 켭니다.
    - [backlink-page.xwiki](backlink-page.xwiki): 작업 패키지를 가리키는 `ProjectManagement.Code.RelationClass` 객체가 든 페이지를 만듭니다.
-3. `oidc-provider` 2.31.0과 커넥터 `1.5.2-inhouse.1`을 설치합니다.
+3. `oidc-provider` 2.31.0과 커넥터 `1.5.2-inhouse.2`을 설치합니다.
 4. `teama:Alpha.WebHome`("Alpha design notes")와 `teamb:Runbook.WebHome`("Bravo operations runbook")을 만듭니다.
    짧은 ID로 조회될 때까지 기다립니다.
 5. Playwright 컨테이너([oauth-connect.mjs](oauth-connect.mjs))가 브라우저로 OAuth 연결을 합니다.
@@ -62,7 +62,7 @@ PM_MAVEN_REPO=$HOME/pm-m2 ./run-e2e.sh
 7. OpenProject 컨테이너에서 [e2e-check.rb](e2e-check.rb)를 `rails runner`로 실행합니다.
    UI가 쓰는 서비스 객체를 admin 사용자로 호출합니다.
 
-## 결과 (2026-12-03)
+## 결과 (2026-12-03, 커넥터 1.5.2-inhouse.2)
 
 | 흐름 | 결과 |
 | --- | --- |
@@ -75,34 +75,31 @@ PM_MAVEN_REPO=$HOME/pm-m2 ./run-e2e.sh
 | subwiki별 검색: "Alpha"는 `teama`, "Bravo"는 `teamb`에서 찾음 | 성공 |
 | `teama`, `teamb`에 새 페이지 만들고 작업 패키지에 링크 | 성공 |
 | 검색으로 찾은 기존 `teamb` 페이지 링크, 링크한 페이지 조회 | 성공 |
-| 역참조: XWiki 페이지가 가리키는 작업 패키지를 OpenProject에서 보기 | **실패** (아래) |
+| 역참조: XWiki 페이지가 가리키는 작업 패키지를 OpenProject에서 보기 | 성공 (커넥터 패치 필요, 아래) |
 | XWiki 쪽 OpenProject 매크로, XWiki → OpenProject OAuth | 확인 안 함 (`-ui` 필요) |
 
-### 역참조가 실패하는 원인
+### 역참조에 커넥터 패치가 필요한 이유
 
 OpenProject는 `/rest/openproject/links/workPackages/{id}?instance=<installation_uuid>`를 부릅니다.
 커넥터의 `BaseOpenProjectWikiSearchResource.maybeAddInstanceFilter`는 이 UUID를 XWiki에 등록된 OpenProject 연결 이름으로 바꿔 검색합니다.
 연결은 `OpenProject.Code.OpenProjectConfiguration`의 `OpenProjectConnectionClass` 객체에 들어 있고, 이 클래스는 유료 `-ui` XAR에 있습니다.
+사내에서는 `-ui`를 설치하지 않습니다.
 
-연결이 없으면 UUID 그대로 `clientParams:(*<escape된 UUID>*)` 와일드카드로 검색합니다.
+연결이 없으면 커넥터는 UUID 그대로 `clientParams:(*<escape된 UUID>*)` 와일드카드로 검색합니다.
 Solr가 `clientParams`를 토큰으로 나눠 색인하므로 하이픈이 든 UUID 와일드카드는 아무것도 찾지 못합니다.
-XWiki Solr에 직접 확인한 결과:
+패치 전 XWiki Solr에 직접 확인한 결과:
 
 | 조건 | 결과 |
 | --- | --- |
 | `instance` 없이 `links/workPackages/1` | `teamb:Backlinks.WebHome` 찾음 |
-| `clientParams:(*7b7c766f\-4971\-...*)` (커넥터의 대체 검색) | 0건 |
+| `clientParams:(*7b7c766f\-4971\-...*)` (원래 커넥터 검색) | 0건 |
 | `clientParams:"7b7c766f-4971-..."` (구문 검색) | 1건 |
-| `clientParams:*7b7c766f*` | 1건 |
 
 18.4.8 패치(`ClientUtils.escapeQueryChars`)는 원인이 아닙니다. 하이픈은 원래의 `SolrQueryParser.escape`에서도 똑같이 이스케이프됩니다.
-해결 방법은 둘 중 하나이고, 둘 다 결정이 필요합니다.
 
-- `-ui` XAR을 설치하고 XWiki에 이 OpenProject 연결을 등록합니다. 라이선스 문제가 있습니다.
-- 커넥터의 대체 검색을 구문 검색으로 바꾸는 패치를 하나 더 얹습니다.
-
-`run-e2e.sh`는 이 항목을 `GAP`으로 표시하고 실패로 세지 않습니다.
-XWiki에 데이터가 들어갔는지는 instance 필터 없는 호출 결과로 출력합니다.
+[패치](../xwiki-project-management-18.4.8.patch)는 값마다 원래 와일드카드에 구문 검색을 OR로 더합니다(`*<escape된 값>* "<값>"`).
+연결 이름에 하이픈이 든 경우도 같이 풀립니다. 원래 와일드카드는 그대로 두므로 전에 찾던 것은 계속 찾습니다.
+같은 함수를 쓰는 `/rest/openproject/mentions`의 `instance` 필터에도 적용됩니다.
 
 ## 구성에서 짚을 점
 

@@ -2,13 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-: "${PM_MAVEN_REPO:?set PM_MAVEN_REPO to the Maven repository holding project-management 1.5.2-inhouse.1}"
+: "${PM_MAVEN_REPO:?set PM_MAVEN_REPO to the Maven repository holding project-management 1.5.2-inhouse.2}"
 xwiki=http://localhost:8081
 openproject=http://localhost:8082
 superadmin="superadmin:${XWIKI_SUPERADMIN_PASSWORD:-superadmin-e2e}"
 alice_password=${XWIKI_USER_PASSWORD:-alice-e2e-password}
 client_secret=openproject-e2e-secret-0123456789
-connector_version=1.5.2-inhouse.1
+connector_version=1.5.2-inhouse.2
 
 if [ ! -f .env ]; then
   printf 'PM_MAVEN_REPO=%s\nSECRET_KEY_BASE=%s\n' "$PM_MAVEN_REPO" "$(openssl rand -hex 64)" > .env
