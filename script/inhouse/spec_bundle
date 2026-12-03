@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s globstar nullglob
+cd "$(dirname "$0")/../.."
+
+files=(
+  spec/models/enterprise_token_spec.rb
+  modules/wikis/spec/**/*_spec.rb
+  modules/resource_management/spec/**/*_spec.rb
+  modules/costs/spec/models/time_entry_spec.rb
+  modules/costs/spec/requests/admin/time_settings_spec.rb
+  modules/costs/spec/contracts/time_entries/*_spec.rb
+  spec/models/custom_field/calculated_value_spec.rb
+  spec/models/acts_as_customizable/calculated_value_spec.rb
+  spec/models/calculated_value_error_spec.rb
+  spec/forms/custom_fields/inputs/calculated_value_spec.rb
+  spec/components/op_primer/inplace_edit_fields/calculated_value_input_component_spec.rb
+  spec/components/settings/project_custom_field_sections/custom_field_row_component_spec.rb
+  spec/workers/custom_fields/recalculate_values_job_spec.rb
+  spec/helpers/calculated_values/errors_helper_spec.rb
+  spec/contracts/custom_fields/update_contract_spec.rb
+)
+
+printf '%s\n' "${files[@]}" | grep -v '/features/'
