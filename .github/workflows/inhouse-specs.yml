@@ -10,7 +10,6 @@ on:
   pull_request:
     branches:
       - inhouse
-      - "sync/**"
 
 permissions:
   contents: read
