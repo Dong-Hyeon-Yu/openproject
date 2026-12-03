@@ -40,7 +40,7 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 
 필요한 설정:
 
-- 저장소 secret `ANTHROPIC_API_KEY`
+- 저장소 secret `CLAUDE_CODE_OAUTH_TOKEN`: Claude 구독의 장기 토큰. `claude setup-token`으로 만들거나 Claude Code에서 `/install-github-app`으로 Claude GitHub App을 설치할 때 등록됩니다.
 - 저장소 secret `UPSTREAM_SYNC_TOKEN`: 이 저장소에 대해 Contents, Workflows, Pull requests 쓰기 권한이 있는 fine-grained PAT.
   업스트림 병합에는 `.github/workflows` 변경이 섞이는데, `GITHUB_TOKEN`으로는 그런 커밋을 push할 수 없습니다.
 - 저장소 기본 브랜치를 `inhouse`로 바꾸기. GitHub는 schedule과 수동 실행을 기본 브랜치에 있는 워크플로에서만 돌립니다.
