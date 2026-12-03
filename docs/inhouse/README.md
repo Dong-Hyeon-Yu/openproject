@@ -66,3 +66,10 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 ## XWiki 연동
 
 [XWiki 쪽 빌드](xwiki-project-management.md)와 [Docker E2E 절차와 결과](xwiki-e2e/README.md)를 보세요.
+
+사내 배포에서 꼭 설정할 것:
+
+- `OPENPROJECT_SSRF__PROTECTION__IP__ALLOWLIST`에 XWiki의 IP를 넣습니다(공백으로 구분).
+  OpenProject는 loopback과 사설망으로 가는 요청을 막습니다. 빠뜨리면 OAuth 코드 교환은 되지만 XWiki 사용자 조회가 막혀 콜백이 `connection_error`로 끝납니다.
+- 위키 URL은 HTTPS(또는 loopback)여야 합니다. `http://xwiki:8080` 같은 내부 이름은 공급자 등록에서 거부됩니다.
+- XWiki에서 `oidc-provider-bridge` 인증 서비스를 켭니다. 켜지 않으면 REST가 Bearer 토큰을 받지 않아 콜백이 `unauthorized`로 끝납니다.
