@@ -1,0 +1,15 @@
+# Codebase Memory MCP indexing excludes (in-house fork). See docs/inhouse/ai-development.md.
+# .gitignore is applied first; this file only adds index-only excludes.
+
+# Never index environment files, even tracked examples or dev fixtures.
+.env
+.env.*
+*.env
+
+# Crowdin-managed translations: thousands of generated YAML files.
+crowdin/
+
+# Documentation site content, screenshots and static assets.
+/docs/
+/screenshots/
+/public/

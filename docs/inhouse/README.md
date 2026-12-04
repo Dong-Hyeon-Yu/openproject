@@ -73,3 +73,10 @@ bundle exec rspec $(script/inhouse/spec_bundle)
   OpenProject는 loopback과 사설망으로 가는 요청을 막습니다. 빠뜨리면 OAuth 코드 교환은 되지만 XWiki 사용자 조회가 막혀 콜백이 `connection_error`로 끝납니다.
 - 위키 URL은 HTTPS(또는 loopback)여야 합니다. `http://xwiki:8080` 같은 내부 이름은 공급자 등록에서 거부됩니다.
 - XWiki에서 `oidc-provider-bridge` 인증 서비스를 켭니다. 켜지 않으면 REST가 Bearer 토큰을 받지 않아 콜백이 `unauthorized`로 끝납니다.
+
+## AI 개발 환경과 시스템 문서
+
+- [AI 개발 환경](ai-development.md): Codebase Memory MCP 설치·인덱싱·도구, 에이전트 지침 파일(`.claude/rules/`), 변경 절차
+- [아키텍처](architecture.md), [의존성 지도](dependency-map.md), [데이터 모델](data-model.md), [API 계약](api-contracts.md)
+
+업스트림 `docs/`는 공식 문서 사이트 원본이므로 사내 문서는 모두 이 폴더에 둡니다.
