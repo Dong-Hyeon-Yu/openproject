@@ -80,3 +80,15 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 - [아키텍처](architecture.md), [의존성 지도](dependency-map.md), [데이터 모델](data-model.md), [API 계약](api-contracts.md)
 
 업스트림 `docs/`는 공식 문서 사이트 원본이므로 사내 문서는 모두 이 폴더에 둡니다.
+
+## Claude 리뷰 워크플로
+
+`.github/workflows/claude-code-review.yml`은 PR이 열리거나 커밋이 추가될 때 `code-review@claude-code-plugins`의 `/code-review --comment`를 돌립니다.
+`.github/workflows/claude.yml`은 이슈·PR 댓글에서 `@claude`를 부를 때만 돕니다.
+
+- 인증은 저장소 secret `CLAUDE_CODE_OAUTH_TOKEN`입니다. 댓글은 Claude GitHub App(`claude[bot]`)으로 달립니다.
+- 플러그인은 haiku·sonnet·opus 하위 에이전트를 여러 개 띄웁니다. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`(액션의 `settings` 입력)이 없으면 하위 에이전트가 백그라운드로 돌고, 액션은 첫 결과에서 끝나 리뷰 없이 초록으로 끝납니다([claude-code-action#1499](https://github.com/anthropics/claude-code-action/issues/1499), [#1646](https://github.com/anthropics/claude-code-action/issues/1646)).
+  2026-12-03~04 실행 6건은 모두 2~5턴, 4~12초였고 `modelUsage`에 sonnet 하나만 있었습니다. 하위 에이전트가 한 번도 끝나지 못했다는 뜻입니다.
+- 플러그인은 다음 경우 리뷰하지 않고 멈춥니다: PR이 닫혔거나 draft일 때, 자동·사소한 변경일 때, Claude가 이미 댓글을 단 PR일 때. 그래서 같은 PR에 커밋을 더 올려도 두 번째 리뷰는 보통 없습니다.
+- 워크플로 파일을 바꾸는 PR에서는 액션이 "Workflow validation failed"로 건너뜁니다. 그 PR의 초록 체크는 리뷰했다는 뜻이 아닙니다. 병합한 뒤 다른 PR에서 확인하세요.
+- 제대로 돌았는지 보는 법: 실행 로그 끝의 결과 블록에서 `num_turns`가 수십, `duration_ms`가 분 단위이고 `modelUsage`에 모델이 여럿 있어야 합니다. PR에는 "No issues found" 요약이나 줄 단위 댓글이 달립니다.
