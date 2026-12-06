@@ -30,20 +30,22 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 
 ## 업스트림 자동 병합
 
-`.github/workflows/upstream-sync.yml`이 매주 월요일 01:00 UTC와 수동 실행 때 다음을 합니다.
+[Upstream sync](../../.github/workflows/upstream-sync.yml)는 6시간마다
+`opf/openproject`의 공식 최신 안정 릴리스를 확인합니다. **Actions → Upstream sync → Run workflow**에서
+수동으로 실행할 수도 있습니다. **dry_run**을 선택하면 릴리스 조회와 로컬 Git 병합만 수행합니다.
 
-1. `script/inhouse/upstream_merge`가 업스트림의 가장 새로운 `v18.x.y` 태그를 찾습니다.
-   이미 `inhouse`에 들어 있거나 `sync/<tag>` 브랜치가 있으면 아무것도 하지 않습니다.
-2. `inhouse`에서 `sync/<tag>`를 만들고 태그를 병합합니다.
-3. 충돌이 나면 `anthropics/claude-code-action@v1`이 해결합니다. 사내 패치의 의도는 유지하고 나머지는 업스트림을 따릅니다.
-4. spec 묶음을 실행하고, 결과와 상관없이 결과를 본문에 적은 PR을 엽니다. 병합은 사람이 합니다.
+1. 릴리스가 `inhouse`에 포함되어 있으면 종료합니다. 새 릴리스는 `sync/<태그>-<기준 커밋>` 후보로 병합합니다.
+2. 텍스트 충돌이 있으면 GPT가 충돌 파일을 해결합니다. 워크플로 파일, 바이너리, 삭제 충돌은 실행 로그에서 확인하고 수동 해결합니다.
+3. Claude가 코드 회귀와 포크 변경 유지를 검토합니다. 검증 역할의 GPT가 spec 묶음의 누락을 점검하고, CI는 후보 커밋에서 spec 묶음을 실행합니다.
+4. 두 리뷰가 통과하고 spec이 성공하면 일반 PR을 엽니다. 결과가 부족하면 초안 PR을 열고 다음 예약 실행에서 다시 확인합니다. `inhouse`에 반영하려면 PR을 병합합니다.
 
-필요한 설정:
+PR 본문에서 후보 커밋과 검증 상태를 확인합니다. 모델 소견은 연결된 Actions 실행 요약에 있습니다.
+큰 변경은 전체 파일 통계와 포크에서도 바뀐 파일의 diff를 검토합니다. 리뷰 범위는 실행 요약에 표시됩니다.
 
-- 저장소 secret `CLAUDE_CODE_OAUTH_TOKEN`: Claude 구독의 장기 토큰. `claude setup-token`으로 만들거나 Claude Code에서 `/install-github-app`으로 Claude GitHub App을 설치할 때 등록됩니다.
-- 저장소 secret `UPSTREAM_SYNC_TOKEN`: 이 저장소에 대해 Contents, Workflows, Pull requests 쓰기 권한이 있는 fine-grained PAT.
-  업스트림 병합에는 `.github/workflows` 변경이 섞이는데, `GITHUB_TOKEN`으로는 그런 커밋을 push할 수 없습니다.
-- 저장소 기본 브랜치를 `inhouse`로 바꾸기. GitHub는 schedule과 수동 실행을 기본 브랜치에 있는 워크플로에서만 돌립니다.
+- `UPSTREAM_SYNC_TOKEN`은 후보 브랜치와 PR을 만드는 저장소 secret입니다. 이 저장소의 Contents, Workflows, Pull requests 쓰기 권한이 필요합니다.
+- `CLAUDE_CODE_OAUTH_TOKEN`은 Claude Code 구독 인증용 secret입니다. `OPENAI_API_KEY`는 OpenAI API 인증용 secret입니다. 두 secret을 등록하면 모든 역할이 다른 공급자로 전환할 수 있습니다.
+- 일시적인 제한이나 연결 오류가 나면 한 번 재시도합니다. 한도가 소진되거나 응답을 사용할 수 없으면 다른 공급자로 전환합니다. 두 공급자에서 충돌 해결에 실패하면 실행 요약에 충돌 경로를 남기고 다음 예약 실행을 기다립니다.
+- 기본 모델은 병합과 코드 리뷰 대체에 `gpt-5.2`, 검증에 `gpt-5-mini`, Claude 역할에 `sonnet`입니다. Actions 변수 `UPSTREAM_SYNC_OPENAI_MERGE_MODEL`, `UPSTREAM_SYNC_OPENAI_REVIEW_MODEL`, `UPSTREAM_SYNC_OPENAI_VERIFY_MODEL`, `UPSTREAM_SYNC_CLAUDE_MODEL`로 바꿀 수 있습니다.
 
 ## 업스트림 워크플로 정리 제안
 

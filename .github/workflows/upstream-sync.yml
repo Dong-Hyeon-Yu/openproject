@@ -1,110 +1,198 @@
 name: "Upstream sync"
+
 on:
   schedule:
-    - cron: "0 1 * * 1"
+    - cron: "23 */6 * * *"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check the release and prepare the local Git merge without publishing or calling model providers
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-env:
-  MAJOR: "18"
-  BASE_BRANCH: inhouse
+concurrency:
+  group: upstream-sync-inhouse
+  cancel-in-progress: false
 
 jobs:
-  merge:
-    name: Merge newest upstream tag
-    if: github.repository_owner != 'opf'
+  candidate:
+    name: Prepare and assess the merge candidate
+    if: github.repository == 'Dong-Hyeon-Yu/openproject'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     permissions:
       contents: read
-      id-token: write
+      pull-requests: read
+    timeout-minutes: 45
     outputs:
-      tag: ${{ steps.merge.outputs.tag }}
-      conflicted: ${{ steps.merge.outputs.conflicted }}
+      tag: ${{ steps.release.outputs.tag }}
+      branch: ${{ steps.release.outputs.branch }}
+      sha: ${{ steps.push.outputs.sha }}
+      review: ${{ steps.review.outputs.status }}
+      verification: ${{ steps.verify.outputs.status }}
     steps:
-      - name: Require the sync token
-        env:
-          SYNC_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
-        run: |
-          if [ -z "$SYNC_TOKEN" ]; then
-            echo "::error::Set UPSTREAM_SYNC_TOKEN (contents, workflows and pull requests write). GITHUB_TOKEN cannot push upstream workflow changes."
-            exit 1
-          fi
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ env.BASE_BRANCH }}
+          ref: inhouse
           fetch-depth: 0
-          token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
-      - name: Merge
+          persist-credentials: false
+
+      - name: Select the official stable release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api repos/opf/openproject/releases/latest --jq .tag_name)"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The latest upstream release has an unexpected tag format."
+            exit 1
+          fi
+          base="$(git rev-parse HEAD)"
+          branch="sync/$tag-${base:0:12}"
+          if [[ "$SCHEDULED" == true ]]; then
+            handled="$(gh pr list --base inhouse --head "$branch" --state all \
+              --json state,isDraft --jq '[.[] | select(.state != "OPEN" or (.isDraft | not))] | length')"
+            if [[ "$handled" != 0 ]]; then
+              echo "A ready, closed, or merged pull request already exists for $branch." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          git fetch --no-tags https://github.com/opf/openproject.git "refs/tags/$tag"
+          release="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          printf 'tag=%s\nbranch=%s\n' "$tag" "$branch" >> "$GITHUB_OUTPUT"
+          printf 'BASE_SHA=%s\nUPSTREAM_SHA=%s\n' "$base" "$release" >> "$GITHUB_ENV"
+          printf 'Upstream release **%s** (%s) into inhouse (%s).\n' "$tag" "$release" "$base" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare Git merge
         id: merge
+        if: steps.release.outputs.tag != ''
+        env:
+          BRANCH: ${{ steps.release.outputs.branch }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add upstream https://github.com/opf/openproject.git
-          script/inhouse/upstream_merge
-      - name: Resolve conflicts with Claude
-        if: steps.merge.outputs.conflicted == 'true'
-        uses: anthropics/claude-code-action@v1
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
-          claude_args: >-
-            --allowedTools "Bash(git:*),Read,Edit,Write,Glob,Grep"
-          prompt: |
-            The working tree is a git merge of upstream OpenProject tag ${{ steps.merge.outputs.tag }}
-            into branch ${{ env.BASE_BRANCH }} and has conflicts. Resolve every conflicted file.
+          git show "$GITHUB_SHA:script/inhouse/upstream_agent.py" > "$RUNNER_TEMP/upstream_agent.py"
+          git show "$GITHUB_SHA:script/inhouse/upstream_merge" > "$RUNNER_TEMP/upstream_merge"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          bash "$RUNNER_TEMP/upstream_merge" "$BASE_SHA" "$UPSTREAM_SHA" "$BRANCH"
+          if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+            echo 'Git detected conflicts in the following paths.' >> "$GITHUB_STEP_SUMMARY"
+            git diff --name-only --diff-filter=U | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-            Our in-house patches are the commits in
-            `git log ${{ steps.merge.outputs.previous }}..origin/${{ env.BASE_BRANCH }}` that are not upstream merges.
-            Keep the intent of those patches. For everything else, take the upstream version.
-            Regenerate nothing; edit only the conflicted hunks. For Gemfile.lock or package-lock.json
-            conflicts, take upstream's side.
+      - name: Install Claude Code
+        if: steps.merge.outputs.candidate == 'true' && !inputs.dry_run
+        continue-on-error: true
+        run: npm install --global @anthropic-ai/claude-code@2.1.334
 
-            When done, `git add` each resolved file. Do not commit, push, or change files without conflicts.
-      - name: Check resolution
-        if: steps.merge.outputs.conflicted == 'true'
+      - name: Resolve textual conflicts
+        id: resolve
+        if: steps.merge.outputs.conflicted == 'true' && !inputs.dry_run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MERGE_MODEL: ${{ vars.UPSTREAM_SYNC_OPENAI_MERGE_MODEL }}
+          CLAUDE_SYNC_MODEL: ${{ vars.UPSTREAM_SYNC_CLAUDE_MODEL }}
+        run: python3 "$RUNNER_TEMP/upstream_agent.py" merge
+
+      - name: Check the candidate tree
+        if: steps.merge.outputs.candidate == 'true' && (!inputs.dry_run || steps.merge.outputs.conflicted != 'true')
         run: |
-          unmerged="$(git diff --name-only --diff-filter=U)"
-          if [ -n "$unmerged" ]; then
-            echo "::error::Unresolved files: $unmerged"
-            exit 1
-          fi
-          if git grep -nE '^(<<<<<<<|>>>>>>>) ' -- $(git diff --cached --name-only); then
-            echo "::error::Conflict markers left in staged files"
-            exit 1
-          fi
-          git commit --no-edit
-      - name: Push
-        if: steps.merge.outputs.tag != ''
-        run: git push origin "sync/${{ steps.merge.outputs.tag }}"
+          test "$(git show -s --format=%P HEAD)" = "$BASE_SHA $UPSTREAM_SHA"
+          test -z "$(git status --porcelain)"
+          git diff --check "$BASE_SHA" HEAD
 
-  specs:
-    name: Spec bundle
-    needs: merge
-    if: needs.merge.outputs.tag != ''
-    permissions:
-      contents: read
-    uses: ./.github/workflows/inhouse-specs.yml
-    with:
-      ref: sync/${{ needs.merge.outputs.tag }}
+      - name: Review the release diff
+        id: review
+        if: steps.merge.outputs.candidate == 'true' && !inputs.dry_run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_REVIEW_MODEL: ${{ vars.UPSTREAM_SYNC_OPENAI_REVIEW_MODEL }}
+          CLAUDE_SYNC_MODEL: ${{ vars.UPSTREAM_SYNC_CLAUDE_MODEL }}
+        run: python3 "$RUNNER_TEMP/upstream_agent.py" review
 
-  pull-request:
-    name: Open pull request
-    needs: [merge, specs]
-    if: always() && needs.merge.result == 'success' && needs.merge.outputs.tag != ''
-    runs-on: ubuntu-latest
-    steps:
-      - name: Open pull request
+      - name: Review regression test coverage
+        id: verify
+        if: steps.merge.outputs.candidate == 'true' && !inputs.dry_run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_VERIFY_MODEL: ${{ vars.UPSTREAM_SYNC_OPENAI_VERIFY_MODEL }}
+          CLAUDE_SYNC_MODEL: ${{ vars.UPSTREAM_SYNC_CLAUDE_MODEL }}
+        run: python3 "$RUNNER_TEMP/upstream_agent.py" verify
+
+      - name: Publish the candidate branch
+        id: push
+        if: steps.merge.outputs.candidate == 'true' && !inputs.dry_run
         env:
           GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
-          TAG: ${{ needs.merge.outputs.tag }}
-          CONFLICTED: ${{ needs.merge.outputs.conflicted }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          REUSED: ${{ steps.merge.outputs.reused }}
+        run: |
+          set -euo pipefail
+          if [[ "$REUSED" != true ]]; then
+            : "${GH_TOKEN:?Set UPSTREAM_SYNC_TOKEN to publish the candidate.}"
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push \
+              origin "HEAD:refs/heads/$BRANCH"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  specs:
+    name: Test the candidate commit
+    needs: candidate
+    if: needs.candidate.outputs.sha != ''
+    uses: ./.github/workflows/inhouse-specs.yml
+    with:
+      ref: ${{ needs.candidate.outputs.sha }}
+
+  pull-request:
+    name: Publish the review results
+    needs: [candidate, specs]
+    if: always() && !cancelled() && needs.candidate.result == 'success' && needs.candidate.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open or update the sync pull request
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+          TAG: ${{ needs.candidate.outputs.tag }}
+          BRANCH: ${{ needs.candidate.outputs.branch }}
+          SHA: ${{ needs.candidate.outputs.sha }}
+          REVIEW: ${{ needs.candidate.outputs.review }}
+          VERIFICATION: ${{ needs.candidate.outputs.verification }}
           SPECS: ${{ needs.specs.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE_BRANCH" --head "sync/$TAG" \
-            --title "Merge upstream $TAG" \
-            --body "$(printf 'Merges upstream tag `%s` into `%s`.\n\n- Conflicts resolved by Claude: %s\n- Spec bundle (`script/inhouse/spec_bundle`): **%s**\n- Run: %s\n' \
-              "$TAG" "$BASE_BRANCH" "$CONFLICTED" "$SPECS" "$RUN_URL")"
+          set -euo pipefail
+          : "${GH_TOKEN:?Set UPSTREAM_SYNC_TOKEN to publish the pull request.}"
+          body="$RUNNER_TEMP/upstream-sync-pr.md"
+          {
+            printf 'Merges [OpenProject %s](https://github.com/opf/openproject/releases/tag/%s) into `inhouse`.\n\n' "$TAG" "$TAG"
+            printf -- '- Candidate commit `%s`\n- Code review **%s**\n- Coverage review **%s**\n- In-house specs **%s**\n\n' "$SHA" "$REVIEW" "$VERIFICATION" "$SPECS"
+            printf '[Agent findings and test logs](%s)\n' "$RUN_URL"
+          } > "$body"
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base inhouse --head "$BRANCH" \
+            --json number --jq '.[0].number // empty')"
+          if [[ "$REVIEW" == pass && "$VERIFICATION" == pass && "$SPECS" == success ]]; then
+            ready=true
+          else
+            ready=false
+          fi
+          if [[ -z "$number" ]]; then
+            draft=()
+            if [[ "$ready" == false ]]; then draft=(--draft); fi
+            gh pr create --repo "$GITHUB_REPOSITORY" --base inhouse --head "$BRANCH" \
+              --title "Merge upstream $TAG" --body-file "$body" "${draft[@]}"
+          else
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+            draft="$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+            if [[ "$ready" == true && "$draft" == true ]]; then
+              gh pr ready "$number" --repo "$GITHUB_REPOSITORY"
+            elif [[ "$ready" == false && "$draft" == false ]]; then
+              gh pr ready "$number" --repo "$GITHUB_REPOSITORY" --undo
+            fi
+          fi
