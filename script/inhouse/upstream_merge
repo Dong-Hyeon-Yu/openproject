@@ -14,8 +14,8 @@ if git merge-base --is-ancestor "$release" "$base"; then
   exit 0
 fi
 
-if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-  git switch --detach "refs/remotes/origin/$branch"
+if git show-ref --verify --quiet "refs/upstream-sync/candidates/$branch"; then
+  git switch --detach "refs/upstream-sync/candidates/$branch"
   if [[ "$(git show -s --format=%P HEAD)" != "$base $release" ]]; then
     echo "::error::The existing sync branch has unexpected parents: $branch"
     exit 1

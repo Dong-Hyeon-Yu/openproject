@@ -8,13 +8,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib import error, request
 
 
 ROLES = {
-    "merge": ("openai", "claude"),
-    "review": ("claude", "openai"),
-    "verify": ("openai", "claude"),
+    "merge": ("codex", "claude"),
+    "review": ("claude", "codex"),
+    "verify": ("codex", "claude"),
 }
 MAX_CONTEXT = 240_000
 CONFLICT_MARKER = re.compile(r"(?m)^(?:<{7,}|={7,}|>{7,}|\|{7,})(?: |$)")
@@ -29,43 +28,45 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
-def openai(prompt, model):
-    payload = {
-        "model": model,
-        "input": prompt,
-        "store": False,
-        "max_output_tokens": 16000,
-        "text": {"format": {"type": "json_object"}},
-    }
-    req = request.Request(
-        "https://api.openai.com/v1/responses",
-        data=json.dumps(payload).encode(),
-        headers={
-            "Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],
-            "Content-Type": "application/json",
-        },
+def codex_environment():
+    return {key: value for key, value in os.environ.items() if key not in {
+        "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_THREAD_ID",
+        "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+    }}
+
+
+def codex(prompt, model, effort):
+    env = codex_environment()
+    config = ["--ignore-user-config", "-c", 'forced_login_method="chatgpt"']
+    status = subprocess.run(
+        ["codex", "-c", 'forced_login_method="chatgpt"', "login", "status"],
+        env=env, text=True, capture_output=True, timeout=15,
     )
-    try:
-        with request.urlopen(req, timeout=150) as response:
-            result = json.load(response)
-    except error.HTTPError as exc:
-        body = exc.read(16_384)
-        if exc.code == 429 and b"insufficient_quota" in body:
-            raise Unavailable("quota exhausted") from None
-        retry = exc.code in (408, 429) or exc.code >= 500
-        retry_after = exc.headers.get("Retry-After", "")
-        if retry_after.isdecimal() and int(retry_after) > 30:
-            retry = False
-        delay = max(5, int(retry_after)) if retry_after.isdecimal() and retry else 5
-        raise Unavailable(f"HTTP {exc.code}", retry, delay) from None
-    if result.get("status") != "completed":
-        raise Unavailable("incomplete response")
-    return "".join(
-        item["text"]
-        for output in result.get("output", [])
-        for item in output.get("content", [])
-        if item["type"] == "output_text"
-    )
+    if status.returncode or "logged in using chatgpt" not in (
+        status.stdout + status.stderr
+    ).lower():
+        raise Unavailable("ChatGPT sign-in required")
+    with tempfile.TemporaryDirectory() as directory:
+        reply = Path(directory) / "reply.txt"
+        command = [
+            "codex", "-a", "never", "exec", *config, "--ignore-rules",
+            "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
+            "--disable", "shell_tool", "--disable", "plugins", "-c", 'web_search="disabled"',
+            "-c", f'model_reasoning_effort="{effort}"', "--output-last-message", str(reply),
+        ]
+        if model:
+            command.extend(["--model", model])
+        result = subprocess.run(
+            [*command, "-"], env=env, cwd=directory, input=prompt,
+            text=True, capture_output=True, timeout=300,
+        )
+        if result.returncode or not reply.is_file():
+            message = (result.stdout + result.stderr).lower()
+            if any(marker in message for marker in ("usage limit", "insufficient_quota", "try again at")):
+                raise Unavailable("ChatGPT usage limit")
+            retry = any(marker in message for marker in ("rate limit", "429", "503", "overloaded"))
+            raise Unavailable("temporarily unavailable" if retry else "Codex CLI failed", retry)
+        return reply.read_text(encoding="utf-8")
 
 
 def claude(prompt, model):
@@ -93,30 +94,27 @@ def claude(prompt, model):
 
 def resolve(role, prompt, validate):
     for provider in ROLES[role]:
-        if provider == "openai":
-            if not os.environ.get("OPENAI_API_KEY"):
-                print("OpenAI skipped: missing API key")
+        if provider == "codex":
+            if not shutil.which("codex"):
+                print("Codex skipped: CLI unavailable")
                 continue
-            default = "gpt-5-mini" if role == "verify" else "gpt-5.2"
-            model = os.environ.get(f"OPENAI_{role.upper()}_MODEL") or default
-            call = openai
+            model = os.environ.get(f"CODEX_{role.upper()}_MODEL")
+            effort = "low" if role == "verify" else "medium"
         else:
-            if not shutil.which("claude") or not (
-                os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY")
-            ):
-                print("Claude skipped: CLI or credentials unavailable")
+            if not shutil.which("claude"):
+                print("Claude skipped: CLI unavailable")
                 continue
             model = os.environ.get("CLAUDE_SYNC_MODEL") or "sonnet"
-            call = claude
         for attempt in range(2):
             try:
-                return provider, validate(json.loads(call(prompt, model)))
+                reply = codex(prompt, model, effort) if provider == "codex" else claude(prompt, model)
+                return provider, validate(json.loads(reply.strip().removeprefix("```json").removesuffix("```").strip()))
             except Unavailable as exc:
                 print(f"{role}: {provider}: {exc.reason}")
                 if not exc.retry or attempt:
                     break
                 time.sleep(exc.delay)
-            except (error.URLError, TimeoutError, subprocess.TimeoutExpired):
+            except (TimeoutError, subprocess.TimeoutExpired):
                 print(f"{role}: {provider}: connection error or timeout")
                 if not attempt:
                     time.sleep(5)

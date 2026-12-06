@@ -30,22 +30,22 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 
 ## 업스트림 자동 병합
 
-[Upstream sync](../../.github/workflows/upstream-sync.yml)는 6시간마다
-`opf/openproject`의 공식 최신 안정 릴리스를 확인합니다. **Actions → Upstream sync → Run workflow**에서
-수동으로 실행할 수도 있습니다. **dry_run**을 선택하면 릴리스 조회와 로컬 Git 병합만 수행합니다.
+`script/inhouse/upstream_sync`는 Codex와 GitHub CLI에 로그인된 호스트에서 실행합니다.
+호스트의 사용자 타이머가 6시간마다 `opf/openproject`의 공식 최신 안정 릴리스를 조회합니다.
+`script/inhouse/upstream_sync --dry-run`은 릴리스 조회와 로컬 Git 병합만 수행합니다.
 
-1. 릴리스가 `inhouse`에 포함되어 있으면 종료합니다. 새 릴리스는 `sync/<태그>-<기준 커밋>` 후보로 병합합니다.
-2. 텍스트 충돌이 있으면 GPT가 충돌 파일을 해결합니다. 워크플로 파일, 바이너리, 삭제 충돌은 실행 로그에서 확인하고 수동 해결합니다.
-3. Claude가 코드 회귀와 포크 변경 유지를 검토합니다. 검증 역할의 GPT가 spec 묶음의 누락을 점검하고, CI는 후보 커밋에서 spec 묶음을 실행합니다.
-4. 두 리뷰가 통과하고 spec이 성공하면 일반 PR을 엽니다. 결과가 부족하면 초안 PR을 열고 다음 예약 실행에서 다시 확인합니다. `inhouse`에 반영하려면 PR을 병합합니다.
+1. 릴리스가 `inhouse`에 포함되어 있으면 종료합니다. 새 릴리스를 `sync/<태그>-<기준 커밋>` 후보로 병합합니다.
+2. Codex가 텍스트 충돌을 해결합니다. 워크플로 파일, 바이너리, 삭제 충돌은 로그를 확인하고 수동 해결합니다.
+3. Claude가 코드 회귀를 검토하고 Codex가 spec 묶음의 테스트 범위를 검토합니다. 일시적 오류는 한 번 재시도합니다. 구독 한도나 인증 오류로 공급자를 쓸 수 없으면 다른 CLI를 사용합니다.
+4. GitHub에 초안 PR을 게시합니다. GitHub Actions에서 기존 in-house spec 검사가 성공하고 두 리뷰가 통과하면 다음 실행에서 PR을 리뷰 가능 상태로 바꿉니다. `inhouse`에 반영하려면 PR을 병합합니다.
 
-PR 본문에서 후보 커밋과 검증 상태를 확인합니다. 모델 소견은 연결된 Actions 실행 요약에 있습니다.
-큰 변경은 전체 파일 통계와 포크에서도 바뀐 파일의 diff를 검토합니다. 리뷰 범위는 실행 요약에 표시됩니다.
+Codex는 호스트에 저장된 ChatGPT 구독 로그인을 사용합니다. `codex login status`로 인증 상태를 확인합니다.
+`gh`에 이 저장소의 브랜치와 워크플로 변경을 푸시하고 PR을 열 수 있는 계정으로 로그인합니다.
+Claude는 기존 로컬 CLI 로그인을 사용합니다.
 
-- `UPSTREAM_SYNC_TOKEN`은 후보 브랜치와 PR을 만드는 저장소 secret입니다. 이 저장소의 Contents, Workflows, Pull requests 쓰기 권한이 필요합니다.
-- `CLAUDE_CODE_OAUTH_TOKEN`은 Claude Code 구독 인증용 secret입니다. `OPENAI_API_KEY`는 OpenAI API 인증용 secret입니다. 두 secret을 등록하면 모든 역할이 다른 공급자로 전환할 수 있습니다.
-- 일시적인 제한이나 연결 오류가 나면 한 번 재시도합니다. 한도가 소진되거나 응답을 사용할 수 없으면 다른 공급자로 전환합니다. 두 공급자에서 충돌 해결에 실패하면 실행 요약에 충돌 경로를 남기고 다음 예약 실행을 기다립니다.
-- 기본 모델은 병합과 코드 리뷰 대체에 `gpt-5.2`, 검증에 `gpt-5-mini`, Claude 역할에 `sonnet`입니다. Actions 변수 `UPSTREAM_SYNC_OPENAI_MERGE_MODEL`, `UPSTREAM_SYNC_OPENAI_REVIEW_MODEL`, `UPSTREAM_SYNC_OPENAI_VERIFY_MODEL`, `UPSTREAM_SYNC_CLAUDE_MODEL`로 바꿀 수 있습니다.
+Codex는 CLI의 기본 모델을 사용합니다. 필요하면 `CODEX_MERGE_MODEL`, `CODEX_REVIEW_MODEL`, `CODEX_VERIFY_MODEL`로 바꿉니다.
+Claude의 기본 모델은 `sonnet`이며 `CLAUDE_SYNC_MODEL`로 바꿉니다.
+모델 소견은 로컬 Git 디렉터리의 `upstream-sync/run.*/summary.md`에서 확인합니다.
 
 ## 업스트림 워크플로 정리 제안
 
