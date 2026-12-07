@@ -29,13 +29,13 @@
 
 require "spec_helper"
 
-RSpec.describe "Team planners", :skip_csrf, type: :rails_request, with_ee: %i[team_planner_view] do
+RSpec.describe "Team planners", :skip_csrf, type: :rails_request do
   let(:project_a) { create(:project) }
   let(:project_b) { create(:project) }
   let(:user) do
     create(:user,
            member_with_permissions: {
-             project_a => %i[view_work_packages view_team_planner manage_team_planner],
+             project_a => %i[view_work_packages view_team_planner manage_team_planner select_project_modules],
              project_b => %i[view_work_packages view_team_planner]
            })
   end
@@ -49,7 +49,7 @@ RSpec.describe "Team planners", :skip_csrf, type: :rails_request, with_ee: %i[te
     login_as(user)
   end
 
-  describe "DELETE /projects/:project_id/team_planners/:id" do
+  describe "DELETE /projects/:project_id/team_planners/:id", with_ee: %i[team_planner_view] do
     it "redirects with 303 See Other" do
       delete project_team_planner_path(project_a, query)
       expect(response).to have_http_status(:see_other)
@@ -61,6 +61,48 @@ RSpec.describe "Team planners", :skip_csrf, type: :rails_request, with_ee: %i[te
 
       expect(response).to have_http_status(:not_found)
       expect(Query.exists?(other_project_query.id)).to be(true)
+    end
+  end
+
+  context "when unlocked without a token", with_config: { unlocked_features: %w[team_planner_view] } do
+    it "shows the project planner list and its creation button" do
+      get project_team_planners_path(project_a)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to have_css("#add-team-planner-button")
+      expect(response.body).to have_link(query.name, href: project_team_planner_path(project_a, query))
+      expect(response.body).to have_css('[data-name="team_planner_view"]')
+      expect(response.body).to have_no_css('[data-name="team_planner_view"] .upsell-colored')
+    end
+
+    it "allows enabling the project module from settings" do
+      project_a.enabled_module_names = %w[work_package_tracking]
+      settings_path = project_settings_modules_path(project_a)
+
+      get settings_path
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to have_unchecked_field("project_enabled_module_names_team_planner_view")
+      expect(response.body).to have_no_css('label[for="project_enabled_module_names_team_planner_view"] .upsell-colored')
+
+      patch settings_path, params: { project: { enabled_module_names: %w[work_package_tracking team_planner_view] } }
+
+      expect(response).to redirect_to(settings_path)
+      expect(project_a.reload).to be_module_enabled(:team_planner_view)
+    end
+
+    it "renders the planner for a user with view permission" do
+      get project_team_planner_path(project_b, other_project_query)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to have_css("opce-team-planner-view")
+    end
+
+    it "lists the unlock in the frontend configuration" do
+      get "/api/v3/configuration"
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to be_json_eql(%w[team_planner_view].to_json).at_path("availableFeatures")
     end
   end
 end
