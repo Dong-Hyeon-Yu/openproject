@@ -133,6 +133,7 @@ en:
       show_changes_since: "Show changes since"
       time: "Time"
       time_description: "In your local time: %{datetime}"
+      timeline_bar: "Baseline schedule for %{subject}: %{dates}"
       to: "To"
       toggle_title: "Baseline"
     breadcrumb: "Breadcrumb"

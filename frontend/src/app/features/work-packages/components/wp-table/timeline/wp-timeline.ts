@@ -38,6 +38,25 @@ export const timelineMarkerSelectionStartClass = 'selection-start';
 export const timelineHeaderCSSClass = 'wp-timeline--header-element';
 export const timelineHeaderSelector = 'wp-timeline-header';
 
+export function timelineBaselineDates(workPackage:WorkPackageResource):[string, string]|undefined {
+  const timestamps = workPackage.attributesByTimestamp;
+  const baseline = timestamps?.[0];
+  if (!timestamps?.[1] || !baseline?._meta?.exists) {
+    return undefined;
+  }
+
+  const {
+    date,
+    startDate = workPackage.startDate ?? workPackage.date,
+    dueDate = workPackage.dueDate ?? workPackage.date,
+  } = baseline;
+  const [start, finish] = date === undefined ? [startDate, dueDate] : [date, date];
+  const first = start ?? finish;
+  const last = finish ?? start;
+
+  return first && last ? [first, last] : undefined;
+}
+
 /**
  *
  */
@@ -199,6 +218,12 @@ export function calculateDaySpan(visibleWorkPackages:RenderedWorkPackage[],
     const due = workPackage.dueDate ? workPackage.dueDate : workPackage.date;
     if (due && moment(due).isAfter(latest)) {
       latest = moment(due);
+    }
+
+    const baseline = timelineBaselineDates(workPackage);
+    if (baseline) {
+      earliest = moment.min(earliest, moment(baseline[0]));
+      latest = moment.max(latest, moment(baseline[1]));
     }
   });
 

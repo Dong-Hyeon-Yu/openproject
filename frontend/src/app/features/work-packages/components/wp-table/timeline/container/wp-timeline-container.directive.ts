@@ -73,6 +73,7 @@ import {
   calculateDaySpan,
   getPixelPerDayForZoomLevel,
   requiredPixelMarginLeft,
+  timelineBaselineDates,
   timelineElementCssClass,
   timelineHeaderSelector,
   timelineMarkerSelectionStartClass,
@@ -518,6 +519,7 @@ export class WorkPackageTimelineTableController implements AfterViewInit, OnDest
       const startDate = workPackage.startDate ? moment(workPackage.startDate) : currentParams.now;
       const dueDate = workPackage.dueDate ? moment(workPackage.dueDate) : currentParams.now;
       const date = workPackage.date ? moment(workPackage.date) : currentParams.now;
+      const baseline = timelineBaselineDates(workPackage);
 
       // start date
       newParams.dateDisplayStart = moment.min(
@@ -525,6 +527,7 @@ export class WorkPackageTimelineTableController implements AfterViewInit, OnDest
         currentParams.now,
         startDate,
         date,
+        baseline ? moment(baseline[0]) : currentParams.now,
       ).clone(); // clone because currentParams.now should not be changed
 
       // finish date
@@ -533,6 +536,7 @@ export class WorkPackageTimelineTableController implements AfterViewInit, OnDest
         currentParams.now,
         dueDate,
         date,
+        baseline ? moment(baseline[1]) : currentParams.now,
       ).clone(); // clone because currentParams.now should not be changed
     });
 
