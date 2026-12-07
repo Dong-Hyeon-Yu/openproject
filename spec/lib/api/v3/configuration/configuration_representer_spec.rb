@@ -277,6 +277,16 @@ RSpec.describe API::V3::Configuration::ConfigurationRepresenter do
         end
       end
 
+      context "with configured unlocks and no token",
+              with_config: { unlocked_features: %w[baseline_comparison team_planner_view work_package_sharing] } do
+        it "lists only the unlocked features and reports no trial features" do
+          expect(subject)
+            .to be_json_eql(%w[baseline_comparison team_planner_view work_package_sharing].to_json)
+                  .at_path("availableFeatures")
+          expect(subject).to be_json_eql([].to_json).at_path("triallingFeatures")
+        end
+      end
+
       context "with certain features allowed", with_ee: %i[some_value foobar] do
         it "is an array of strings of those flags" do
           expect(subject)

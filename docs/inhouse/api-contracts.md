@@ -38,7 +38,7 @@
 
 권한은 엔드포인트 안에서 `authorize_*` 헬퍼와 서비스의 계약(contract)이 검사합니다.
 Enterprise 기능 제한은 `EnterpriseToken.allows_to?`를 거치고, 실패하면 `API::Errors::EnterpriseTokenMissing`을 냅니다 [V] `lib/api/errors/enterprise_token_missing.rb`.
-사내 패치로 `OPENPROJECT_UNLOCKED__FEATURES`에 든 기능은 토큰 없이 통과하지만 `/api/v3/configuration`의 `availableFeatures`에는 나타나지 않습니다 [V] `docs/inhouse/README.md`.
+사내 패치로 `OPENPROJECT_UNLOCKED__FEATURES`에 든 기능은 토큰 없이 통과하며, `/api/v3/configuration`의 `availableFeatures`에 활성 토큰의 기능과 함께 나타납니다. `triallingFeatures`는 활성 토큰을 기준으로 계산합니다 [V] `docs/inhouse/README.md`.
 
 ## 공통 규칙 [V]
 

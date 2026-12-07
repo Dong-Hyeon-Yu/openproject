@@ -74,6 +74,10 @@ class EnterpriseToken < ApplicationRecord
       active_tokens.map(&:available_features).inject(Set.new, :|)
     end
 
+    def available_features_with_unlocks
+      available_features | unlocked_features
+    end
+
     def non_trialling_features
       active_non_trial_tokens.map(&:available_features).inject(Set.new, :|)
     end
