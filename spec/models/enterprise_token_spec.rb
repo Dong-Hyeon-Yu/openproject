@@ -90,6 +90,21 @@ RSpec.describe EnterpriseToken do
     end
   end
 
+  describe ".available_features_with_unlocks", :with_ee_trial,
+           with_config: { unlocked_features: %w[baseline_comparison team_planner_view baseline_comparison] },
+           with_ee: %w[custom_actions] do
+    it "combines token features and configured unlocks without duplicates" do
+      expect(described_class.available_features_with_unlocks)
+        .to contain_exactly("baseline_comparison", "custom_actions", "team_planner_view")
+    end
+
+    it "keeps the token and trial lists limited to token features" do
+      expect(described_class.available_features).to contain_exactly("custom_actions")
+      expect(described_class.non_trialling_features).to be_empty
+      expect(described_class.trialling_features).to contain_exactly("custom_actions")
+    end
+  end
+
   describe ".allows_to? with unlocked_features" do
     context "without a token and without unlocked features" do
       it "denies the feature" do

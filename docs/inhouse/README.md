@@ -12,11 +12,9 @@
 OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values"
 ```
 
-- 패치는 `app/models/enterprise_token.rb`와 `config/constants/settings/definition.rb`의 `unlocked_features` 정의 두 곳뿐입니다.
 - 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
-- 프런트엔드가 받는 `/api/v3/configuration`의 `availableFeatures`에는 들어가지 않습니다.
-  위 네 기능은 프런트엔드에서 그 값으로 막지 않으므로 영향이 없습니다.
-  다른 기능을 추가할 때는 `frontend/src/app/core/enterprise/banners.service.ts`를 거치는지 먼저 확인하세요.
+- `/api/v3/configuration`의 `availableFeatures`에는 활성 토큰의 기능과 이 설정에 든 기능이 함께 들어갑니다. 프런트엔드도 이 목록으로 기능 사용 여부를 판단합니다.
+- 사내 이슈에서 쓰는 기능 이름은 간트 기준선 비교(#10)의 `baseline_comparison`, 팀 플래너(#11)의 `team_planner_view`, 작업 패키지 공유(#12)의 `work_package_sharing`입니다.
 
 ## 사내 패치를 지키는 spec 묶음
 

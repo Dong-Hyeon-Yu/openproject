@@ -104,7 +104,7 @@ module API
 
         property :available_features,
                  getter: ->(*) {
-                   EnterpriseToken.available_features
+                   EnterpriseToken.available_features_with_unlocks
                  }
 
         property :trialling_features,

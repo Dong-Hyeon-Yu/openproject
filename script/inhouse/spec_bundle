@@ -5,6 +5,7 @@ cd "$(dirname "$0")/../.."
 
 files=(
   spec/models/enterprise_token_spec.rb
+  spec/lib/api/v3/configuration/configuration_representer_spec.rb
   modules/wikis/spec/**/*_spec.rb
   modules/resource_management/spec/**/*_spec.rb
   modules/costs/spec/models/time_entry_spec.rb
