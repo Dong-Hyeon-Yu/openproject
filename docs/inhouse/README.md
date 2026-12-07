@@ -30,20 +30,22 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 
 ## 업스트림 자동 병합
 
-`.github/workflows/upstream-sync.yml`이 매주 월요일 01:00 UTC와 수동 실행 때 다음을 합니다.
+`script/inhouse/upstream_sync`는 Codex와 GitHub CLI에 로그인된 호스트에서 실행합니다.
+호스트의 사용자 타이머가 6시간마다 `opf/openproject`의 공식 최신 안정 릴리스를 조회합니다.
+`script/inhouse/upstream_sync --dry-run`은 릴리스 조회와 로컬 Git 병합만 수행합니다.
 
-1. `script/inhouse/upstream_merge`가 업스트림의 가장 새로운 `v18.x.y` 태그를 찾습니다.
-   이미 `inhouse`에 들어 있거나 `sync/<tag>` 브랜치가 있으면 아무것도 하지 않습니다.
-2. `inhouse`에서 `sync/<tag>`를 만들고 태그를 병합합니다.
-3. 충돌이 나면 `anthropics/claude-code-action@v1`이 해결합니다. 사내 패치의 의도는 유지하고 나머지는 업스트림을 따릅니다.
-4. spec 묶음을 실행하고, 결과와 상관없이 결과를 본문에 적은 PR을 엽니다. 병합은 사람이 합니다.
+1. 릴리스가 `inhouse`에 포함되어 있으면 종료합니다. 새 릴리스를 `sync/<태그>-<기준 커밋>` 후보로 병합합니다.
+2. Codex가 텍스트 충돌을 해결합니다. 워크플로 파일, 바이너리, 삭제 충돌은 로그를 확인하고 수동 해결합니다.
+3. Claude가 코드 회귀를 검토하고 Codex가 spec 묶음의 테스트 범위를 검토합니다. 일시적 오류는 한 번 재시도합니다. 구독 한도나 인증 오류로 공급자를 쓸 수 없으면 다른 CLI를 사용합니다.
+4. GitHub에 초안 PR을 게시합니다. GitHub Actions에서 기존 in-house spec 검사가 성공하고 두 리뷰가 통과하면 다음 실행에서 PR을 리뷰 가능 상태로 바꿉니다. `inhouse`에 반영하려면 PR을 병합합니다.
 
-필요한 설정:
+Codex는 호스트에 저장된 ChatGPT 구독 로그인을 사용합니다. `codex login status`로 인증 상태를 확인합니다.
+`gh`에 이 저장소의 브랜치와 워크플로 변경을 푸시하고 PR을 열 수 있는 계정으로 로그인합니다.
+Claude는 기존 로컬 CLI 로그인을 사용합니다.
 
-- 저장소 secret `CLAUDE_CODE_OAUTH_TOKEN`: Claude 구독의 장기 토큰. `claude setup-token`으로 만들거나 Claude Code에서 `/install-github-app`으로 Claude GitHub App을 설치할 때 등록됩니다.
-- 저장소 secret `UPSTREAM_SYNC_TOKEN`: 이 저장소에 대해 Contents, Workflows, Pull requests 쓰기 권한이 있는 fine-grained PAT.
-  업스트림 병합에는 `.github/workflows` 변경이 섞이는데, `GITHUB_TOKEN`으로는 그런 커밋을 push할 수 없습니다.
-- 저장소 기본 브랜치를 `inhouse`로 바꾸기. GitHub는 schedule과 수동 실행을 기본 브랜치에 있는 워크플로에서만 돌립니다.
+Codex는 CLI의 기본 모델을 사용합니다. 필요하면 `CODEX_MERGE_MODEL`, `CODEX_REVIEW_MODEL`, `CODEX_VERIFY_MODEL`로 바꿉니다.
+Claude의 기본 모델은 `sonnet`이며 `CLAUDE_SYNC_MODEL`로 바꿉니다.
+모델 소견은 로컬 Git 디렉터리의 `upstream-sync/run.*/summary.md`에서 확인합니다.
 
 ## 업스트림 워크플로 정리 제안
 

@@ -1,39 +1,34 @@
 #!/usr/bin/env bash
-# Merges the newest upstream stable tag of MAJOR into a fresh sync/<tag> branch cut from BASE_BRANCH.
-# Prints tag= (empty when there is nothing to do) and conflicted=true|false, also to $GITHUB_OUTPUT.
 set -euo pipefail
 
-major="${MAJOR:-18}"
-base="${BASE_BRANCH:-inhouse}"
+base="$1"
+release="$2"
+branch="$3"
 
 emit() {
-  echo "$1=$2"
-  if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi
+  printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
 }
 
-git fetch --quiet origin "$base"
-git fetch --quiet --tags upstream
-
-tag="$(git tag -l "v${major}.*" | grep -E "^v${major}\.[0-9]+\.[0-9]+$" | sort -V | tail -1 || true)"
-
-if [ -z "$tag" ] || git merge-base --is-ancestor "$tag" "origin/$base"; then
-  echo "origin/$base already contains the newest v${major} tag ${tag:-<none>}" >&2
-  emit tag ""
+if git merge-base --is-ancestor "$release" "$base"; then
+  echo "The base already contains the upstream release."
   exit 0
 fi
 
-if git ls-remote --exit-code --heads origin "sync/$tag" > /dev/null; then
-  echo "sync/$tag already exists on origin; close or merge its PR first" >&2
-  emit tag ""
-  exit 0
-fi
-
-git switch --quiet -c "sync/$tag" "origin/$base"
-emit tag "$tag"
-emit previous "$(git describe --tags --abbrev=0 --match "v${major}.*" "origin/$base")"
-
-if git merge --no-ff --no-edit -m "Merge upstream $tag into $base" "$tag"; then
-  emit conflicted false
+if git show-ref --verify --quiet "refs/upstream-sync/candidates/$branch"; then
+  git switch --detach "refs/upstream-sync/candidates/$branch"
+  if [[ "$(git show -s --format=%P HEAD)" != "$base $release" ]]; then
+    echo "::error::The existing sync branch has unexpected parents: $branch"
+    exit 1
+  fi
+  emit reused true
 else
-  emit conflicted true
+  git switch --detach "$base"
+  if ! git -c core.hooksPath=/dev/null merge --no-ff --no-edit "$release"; then
+    if ! git rev-parse --verify -q MERGE_HEAD >/dev/null || [[ -z "$(git ls-files -u)" ]]; then
+      exit 1
+    fi
+    emit conflicted true
+  fi
 fi
+
+emit candidate true

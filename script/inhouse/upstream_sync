@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=Dong-Hyeon-Yu/openproject
+scripts="$(cd "$(dirname "$0")" && pwd)"
+cd "$scripts/../.."
+
+if [[ "${1:-}" != "" && "$1" != --dry-run ]] || (( $# > 1 )); then
+  echo "Usage: $0 [--dry-run]" >&2
+  exit 2
+fi
+
+state="$(git rev-parse --path-format=absolute --git-common-dir)/upstream-sync"
+mkdir -p "$state"
+exec 9>"$state/lock"
+flock -n 9 || exit 0
+
+tag="$(gh api repos/opf/openproject/releases/latest --jq .tag_name)"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+git fetch --no-tags "https://github.com/$repo.git" refs/heads/inhouse
+base="$(git rev-parse FETCH_HEAD)"
+git fetch --no-tags https://github.com/opf/openproject.git "refs/tags/$tag"
+release="$(git rev-parse 'FETCH_HEAD^{commit}')"
+if git merge-base --is-ancestor "$release" "$base"; then
+  echo "inhouse already contains $tag."
+  exit 0
+fi
+
+branch="sync/$tag-${base:0:12}"
+rows="$(gh pr list -R "$repo" --base inhouse --head "$branch" --state all --json number,state,isDraft)"
+number="$(python3 -c 'import json,sys; print(next((p["number"] for p in json.load(sys.stdin) if p["state"] == "OPEN" and p["isDraft"]), ""))' <<< "$rows")"
+if [[ "${1:-}" != --dry-run && -z "$number" && "$rows" != '[]' ]]; then
+  echo "A ready, closed, or merged PR already exists for $branch."
+  exit 0
+fi
+
+remote_ref="refs/heads/$branch"
+existing="$(git ls-remote "https://github.com/$repo.git" "$remote_ref")"
+if [[ -n "$existing" ]]; then
+  git fetch --no-tags "https://github.com/$repo.git" "+$remote_ref:refs/upstream-sync/candidates/$branch"
+else
+  git update-ref -d "refs/upstream-sync/candidates/$branch"
+fi
+
+run="$(mktemp -d "$state/run.XXXXXXXX")"
+git worktree add --quiet --detach "$run/tree" "$base"
+trap 'git worktree remove --force "$run/tree"' EXIT
+export GIT_AUTHOR_NAME='OpenProject upstream sync' GIT_COMMITTER_NAME='OpenProject upstream sync'
+export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+export BASE_SHA="$base" UPSTREAM_SHA="$release"
+export GITHUB_OUTPUT="$run/merge" GITHUB_STEP_SUMMARY="$run/summary.md"
+cd "$run/tree"
+"$scripts/upstream_merge" "$base" "$release" "$branch"
+if [[ "${1:-}" == --dry-run ]]; then
+  if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+    git diff --name-only --diff-filter=U
+  else
+    git diff --check "$base" HEAD
+    echo "Dry run: prepared $tag on the current inhouse commit."
+  fi
+  exit 0
+fi
+
+if [[ -n "$(git ls-files -u)" ]]; then
+  git diff --name-only --diff-filter=U
+  python3 "$scripts/upstream_agent.py" merge
+fi
+test "$(git show -s --format=%P HEAD)" = "$base $release"
+test -z "$(git status --porcelain)"
+git diff --check "$base" HEAD
+sha="$(git rev-parse HEAD)"
+for role in review verify; do
+  export GITHUB_OUTPUT="$state/$sha.$role"
+  if ! grep -qE '^status=(pass|changes_requested)$' "$GITHUB_OUTPUT" 2>/dev/null; then
+    : > "$GITHUB_OUTPUT"
+    python3 "$scripts/upstream_agent.py" "$role"
+  fi
+done
+review="$(sed -n 's/^status=//p' "$state/$sha.review")"
+verify="$(sed -n 's/^status=//p' "$state/$sha.verify")"
+
+if ! grep -qx 'reused=true' "$run/merge"; then
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push \
+    "https://github.com/$repo.git" "HEAD:$remote_ref"
+fi
+
+specs=pending
+if [[ -n "$number" ]]; then
+  checks="$(gh pr view "$number" -R "$repo" --json headRefOid,statusCheckRollup)"
+  test "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["headRefOid"])' <<< "$checks")" = "$sha"
+  specs="$(python3 -c 'import json,sys; checks = json.load(sys.stdin)["statusCheckRollup"]; print(next((c.get("conclusion") or "pending" for c in checks if c.get("name") == "In-house spec bundle" and c.get("workflowName") == "In-house spec bundle"), "pending"))' <<< "$checks")"
+fi
+{
+  printf 'Merges [OpenProject %s](https://github.com/opf/openproject/releases/tag/%s) into `inhouse`.\n\n' "$tag" "$tag"
+  printf -- '- Candidate `%s`\n- Code review **%s**\n- Coverage review **%s**\n- In-house specs **%s**\n' "$sha" "$review" "$verify" "$specs"
+} > "$run/pr.md"
+
+if [[ -z "$number" ]]; then
+  gh pr create -R "$repo" --head "$branch" --base inhouse --draft \
+    --title "Merge upstream $tag" --body-file "$run/pr.md"
+else
+  gh pr edit "$number" -R "$repo" --body-file "$run/pr.md"
+  if [[ "$review" == pass && "$verify" == pass && "$specs" == SUCCESS ]]; then
+    gh pr ready "$number" -R "$repo"
+  fi
+fi
