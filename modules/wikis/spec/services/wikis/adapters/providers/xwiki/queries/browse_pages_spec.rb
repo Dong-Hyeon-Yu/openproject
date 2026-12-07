@@ -71,9 +71,38 @@ module Wikis
                 hierarchies = query.call(auth_strategy:, input_data:).value!
 
                 expect(hierarchies).to all(be_a(Results::PageHierarchy))
+                expect(hierarchies.map { it.page.title }).to eq(["Brie de Meaux"])
 
                 immediate_ancestor = hierarchies.map { it.ancestors.first.identifier }
                 expect(immediate_ancestor).to all(eq(parent_identifier))
+              end
+            end
+
+            context "when browsing a nested parent with spaces in its reference" do
+              let(:parent_identifier) { "31778" }
+              let(:children_url) do
+                "https://xwiki.local/rest/wikis/teama/spaces/Team%20Space/spaces/Notes" \
+                  "/pages/Parent%20Page/children?hierarchy=nestedpages"
+              end
+              let(:response_headers) { { "Content-Type" => "application/json" } }
+
+              before do
+                stub_request(:get, "https://xwiki.local/rest/openproject/documents/#{parent_identifier}")
+                  .to_return(body: { wiki: "teama", fullName: "Team Space.Notes.Parent Page" }.to_json,
+                             headers: response_headers)
+              end
+
+              it "returns an empty list when the parent has no children" do
+                stub_request(:get, children_url)
+                  .to_return(body: { links: [], pageSummaries: [] }.to_json, headers: response_headers)
+
+                expect(query.call(auth_strategy:, input_data:).value!).to eq([])
+              end
+
+              it "returns a failure when the child lookup fails" do
+                stub_request(:get, children_url).to_return(status: 404)
+
+                expect(query.call(auth_strategy:, input_data:).failure.code).to eq(:not_found)
               end
             end
 

@@ -138,11 +138,10 @@ module Wikis
       let(:provider) { create(:xwiki_provider, :for_local_connection, connected_user: user) }
 
       context "when the identifier does not exist" do
-        it "returns an empty collection" do
+        it "preserves the lookup failure" do
           result = service.call(parent_identifier)
 
-          expect(result).to be_success
-          expect(result.value!).to be_empty
+          expect(result.failure.code).to eq(:not_found)
         end
       end
     end
