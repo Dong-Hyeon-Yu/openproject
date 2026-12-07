@@ -33,7 +33,7 @@ import { WorkPackageViewTimelineService } from 'core-app/features/work-packages/
 import { WorkPackageChangeset } from 'core-app/features/work-packages/components/wp-edit/work-package-changeset';
 import { buildWorkPackage } from '../../../wp-fast-table/testing/work-package-fixture';
 import { configureTimelineTesting, mountTimeline } from '../testing/timeline-harness';
-import { RenderInfo, TimelineViewParameters } from '../wp-timeline';
+import { RenderInfo, timelineBaselineDates, TimelineViewParameters } from '../wp-timeline';
 import { TimelineCellRenderer } from './timeline-cell-renderer';
 
 describe('TimelineCellRenderer', () => {
@@ -63,6 +63,19 @@ describe('TimelineCellRenderer', () => {
     viewParams.dateDisplayEnd = moment('2026-11-30');
     return { workPackage, change: new WorkPackageChangeset(workPackage), viewParams };
   }
+
+  it.each([
+    [{}, ['2026-11-02', '2026-11-04']],
+    [{ startDate: '2026-10-31' }, ['2026-10-31', '2026-11-04']],
+    [{ startDate: null, dueDate: null }, undefined],
+    [{ startDate: null }, ['2026-11-04', '2026-11-04']],
+    [{ date: '2026-10-31' }, ['2026-10-31', '2026-10-31']],
+  ])('uses historical dates from %j and falls back only for omitted dates', (delta, expected) => {
+    const _meta = { exists: true };
+    const { workPackage } = info({ attributesByTimestamp: [{ _meta, ...delta }, { _meta }] });
+
+    expect(timelineBaselineDates(workPackage)).toEqual(expected);
+  });
 
   it.each([
     [true, true, true, true],

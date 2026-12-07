@@ -36,11 +36,12 @@ import { HalEventsService } from 'core-app/features/hal/services/hal-events.serv
 import { WorkPackageNotificationService } from 'core-app/features/work-packages/services/notifications/work-package-notification.service';
 import { lazyInject } from 'core-app/shared/helpers/angular/lazy-inject';
 import { SchemaCacheService } from 'core-app/core/schemas/schema-cache.service';
+import moment from 'moment';
 import { registerWorkPackageMouseHandler } from './wp-timeline-cell-mouse-handler';
 import { TimelineMilestoneCellRenderer } from './timeline-milestone-cell-renderer';
 import { TimelineCellRenderer } from './timeline-cell-renderer';
 import { WorkPackageCellLabels } from './wp-timeline-cell-labels';
-import { RenderInfo } from '../wp-timeline';
+import { calculatePositionValueForDayCount, RenderInfo, timelineBaselineDates } from '../wp-timeline';
 import { WorkPackageTimelineTableController } from '../container/wp-timeline-container.directive';
 
 export class WorkPackageTimelineCell {
@@ -59,6 +60,8 @@ export class WorkPackageTimelineCell {
   private unregisterMouseHandler:() => void = () => undefined;
 
   private wpElement:HTMLDivElement|null = null;
+
+  private baselineElement:HTMLDivElement|null = null;
 
   private elementShape:string;
 
@@ -109,6 +112,7 @@ export class WorkPackageTimelineCell {
     }
 
     this.wpElement = null;
+    this.baselineElement = null;
   }
 
   private get cellContainer() {
@@ -181,6 +185,32 @@ export class WorkPackageTimelineCell {
     return this.renderers.generic;
   }
 
+  private refreshBaseline({ workPackage, viewParams }:RenderInfo) {
+    const dates = timelineBaselineDates(workPackage);
+    if (!dates) {
+      this.baselineElement?.remove();
+      this.baselineElement = null;
+      return;
+    }
+
+    const [start, finish] = dates;
+    const element = this.baselineElement ?? document.createElement('div');
+    element.className = 'timeline-baseline-bar';
+    element.setAttribute('role', 'img');
+    element.setAttribute('aria-label', this.workPackageTimeline.I18n.t('js.baseline.timeline_bar', {
+      subject: workPackage.subject,
+      dates: start === finish ? start : `${start} – ${finish}`,
+    }));
+    element.style.left = calculatePositionValueForDayCount(viewParams, moment(start).diff(viewParams.dateDisplayStart, 'days'));
+    element.style.width = calculatePositionValueForDayCount(viewParams, moment(finish).diff(moment(start), 'days') + 1);
+
+    const cell = this.cellElement;
+    if (cell && element.parentElement !== cell) {
+      cell.append(element);
+    }
+    this.baselineElement = element;
+  }
+
   public refreshView(renderInfo:RenderInfo) {
     const table = this.workPackageTimeline.workPackageTable;
     const alive = () => !this.workPackageTimeline.destroyRef.destroyed && !table.destroyed
@@ -204,6 +234,7 @@ export class WorkPackageTimelineCell {
         if (!shouldBeDisplayed) {
           this.clear();
         }
+        this.refreshBaseline(renderInfo);
       })
       .catch(() => null);
   }
