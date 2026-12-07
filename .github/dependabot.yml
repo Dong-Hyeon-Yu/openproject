@@ -1,6 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: "npm"
+    open-pull-requests-limit: 0
     directories:
       - "/"
       - "/frontend"
@@ -100,6 +101,7 @@ updates:
       - dependency-name: "@primer/css"
 
   - package-ecosystem: "bundler"
+    open-pull-requests-limit: 0
     directory: "/"
     schedule:
       interval: "daily"
@@ -119,6 +121,7 @@ updates:
       - dependency-name: "openproject-primer_view_components"
 
   - package-ecosystem: "github-actions"
+    open-pull-requests-limit: 0
     directory: "/"
     schedule:
       interval: "weekly"
