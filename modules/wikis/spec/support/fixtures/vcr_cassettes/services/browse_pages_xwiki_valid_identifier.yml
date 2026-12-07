@@ -46,7 +46,7 @@ http_interactions:
   recorded_at: Fri, 14 Aug 2026 08:49:20 GMT
 - request:
     method: get
-    uri: https://xwiki.local/rest/wikis/xwiki//spaces/Cheesy+Info/spaces/Brie/pages/WebHome/children?hierarchy=nestedpages
+    uri: https://xwiki.local/rest/wikis/xwiki/spaces/Cheesy%20Info/spaces/Brie/pages/WebHome/children?hierarchy=nestedpages
     body:
       encoding: US-ASCII
       string: ''

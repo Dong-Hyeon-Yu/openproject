@@ -58,7 +58,7 @@ module Wikis
             end
 
             def get_children_pages(http, parent_identifier)
-              get_parent_canonical_id(http, parent_identifier).fmap { |parent_id| get_children(parent_id, http) }
+              get_parent_canonical_id(http, parent_identifier).bind { |parent_id| get_children(parent_id, http) }
             end
 
             def get_parent_canonical_id(http, identifier)
@@ -68,14 +68,13 @@ module Wikis
             end
 
             def get_children(parent_identifier, http)
-              CanonicalPageReference.parse(parent_identifier) => { wiki:, spaces:, page: }
-              space_segment = spaces.map { "/spaces/#{CGI.escape(it)}" }.join
+              reference = CanonicalPageReference.parse(parent_identifier)
+              return failure(code: :invalid_response) unless reference
 
-              request_url = rest_url("/wikis/#{wiki}/#{space_segment}/pages/#{page}/children",
-                                     query: { hierarchy: "nestedpages" })
+              request_url = rest_url("#{reference.rest_path}/children", query: { hierarchy: "nestedpages" })
 
               handle_response(http.get(request_url)) do |children|
-                fetch_json(children, "pageSummaries")
+                success(fetch_json(children, "pageSummaries"))
               end
             end
 

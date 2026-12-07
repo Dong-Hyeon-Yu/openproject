@@ -38,8 +38,7 @@ module Wikis
 
     def call(parent_identifier)
       browse_pages(parent_identifier)
-        .either(->(page_hierarchies) { build_result_tree(page_hierarchies, parent_identifier) },
-                ->(error) { error.code == :not_found ? Success([]) : Failure(error) })
+        .bind { |page_hierarchies| build_result_tree(page_hierarchies, parent_identifier) }
     end
 
     private

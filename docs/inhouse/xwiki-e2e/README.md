@@ -78,6 +78,9 @@ PM_MAVEN_REPO=$HOME/pm-m2 ./run-e2e.sh
 | 역참조: XWiki 페이지가 가리키는 작업 패키지를 OpenProject에서 보기 | 성공 (커넥터 패치 필요, 아래) |
 | XWiki 쪽 OpenProject 매크로, XWiki → OpenProject OAuth | 확인 안 함 (`-ui` 필요) |
 
+새 위키 페이지의 부모 트리에서 이름에 공백이 있는 페이지도 펼칠 수 있습니다.
+XWiki가 하위 페이지를 빈 목록으로 응답하면 트리에 빈 상태가 표시되고, 조회가 실패하면 오류가 표시됩니다.
+
 ### 역참조에 커넥터 패치가 필요한 이유
 
 OpenProject는 `/rest/openproject/links/workPackages/{id}?instance=<installation_uuid>`를 부릅니다.
