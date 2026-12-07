@@ -8,6 +8,8 @@ files=(
   spec/lib/api/v3/configuration/configuration_representer_spec.rb
   modules/wikis/spec/**/*_spec.rb
   modules/resource_management/spec/**/*_spec.rb
+  modules/team_planner/spec/requests/team_planner_spec.rb
+  spec/requests/work_packages/unlocked_sharing_spec.rb
   modules/costs/spec/models/time_entry_spec.rb
   modules/costs/spec/requests/admin/time_settings_spec.rb
   modules/costs/spec/contracts/time_entries/*_spec.rb

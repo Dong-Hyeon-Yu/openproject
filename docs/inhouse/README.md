@@ -9,18 +9,24 @@
 목록에 든 기능은 `EnterpriseToken.allows_to?`가 토큰 없이 `true`를 반환합니다.
 
 ```shell
-OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing"
 ```
 
 - 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
 - `/api/v3/configuration`의 `availableFeatures`에는 활성 토큰의 기능과 이 설정에 든 기능이 함께 들어갑니다. 프런트엔드도 이 목록으로 기능 사용 여부를 판단합니다.
 - 사내 이슈에서 쓰는 기능 이름은 간트 기준선 비교(#10)의 `baseline_comparison`, 팀 플래너(#11)의 `team_planner_view`, 작업 패키지 공유(#12)의 `work_package_sharing`입니다.
 
+## 기능별 사용 안내
+
+- [간트 기준선 비교](features/baseline_comparison.md)는 간트 차트에서 현재 일정과 과거 일정을 비교합니다.
+- [팀 플래너](features/team_planner_view.md)는 담당자별 작업 일정을 한 달력에서 보고 조정할 수 있습니다.
+- [작업 패키지 공유](features/work_package_sharing.md)는 작업 패키지별로 보기, 댓글 또는 편집 권한을 줄 수 있습니다.
+
 ## 사내 패치를 지키는 spec 묶음
 
 `script/inhouse/spec_bundle`이 spec 파일 목록을 출력합니다.
 `.github/workflows/inhouse-specs.yml`이 `inhouse`로 가는 PR마다 이 목록을 GitHub 호스트 러너에서 실행합니다.
-Feature(브라우저) spec은 뺐습니다.
+`baseline_comparison_spec.rb`를 비롯한 Feature(브라우저) spec은 묶음에 포함하지 않습니다.
 
 ```shell
 bundle exec rspec $(script/inhouse/spec_bundle)
