@@ -15,7 +15,7 @@ git config --global url."file://$tmp/fork".insteadOf https://github.com/Dong-Hye
 git config --global url."file://$tmp/upstream".insteadOf https://github.com/opf/openproject.git
 cd "$tmp/work"
 mkdir -p script/inhouse
-cp "$source_dir"/{upstream_sync,upstream_eligibility,upstream_merge} script/inhouse/
+cp "$source_dir"/{upstream_sync,upstream_sync_impl,upstream_eligibility,upstream_merge} script/inhouse/
 cat > script/inhouse/upstream_agent.py <<'PY'
 import os
 from pathlib import Path
