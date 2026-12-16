@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+
+upstream_candidate_tree() {
+  git merge-tree --write-tree "$1" "$2"
+}
+
+upstream_candidate_clean() {
+  local base="$1" release="$2" candidate="$3" expected
+  [[ "$(git show -s --format=%P "$candidate")" == "$base $release" ]] || return 1
+  expected="$(upstream_candidate_tree "$base" "$release")" || return 1
+  [[ "$(git rev-parse "$candidate^{tree}")" == "$expected" ]]
+}
