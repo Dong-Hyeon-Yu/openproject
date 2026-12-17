@@ -62,6 +62,31 @@ module LdapDepartments
         end
 
         tree_form.fieldset_group(title: I18n.t("ldap_departments.synchronized_trees.form.sections.structure"), mt: 1) do |group|
+          group.select_list(
+            name: :source_type,
+            label: SynchronizedTree.human_attribute_name(:source_type),
+            required: true,
+            input_width: :large
+          ) do |list|
+            SynchronizedTree.source_types.each_key do |source_type|
+              list.option(label: I18n.t("ldap_departments.source_types.#{source_type}"), value: source_type)
+            end
+          end
+
+          group.text_field(
+            name: :department_name_attribute,
+            label: SynchronizedTree.human_attribute_name(:department_name_attribute),
+            caption: I18n.t("ldap_departments.synchronized_trees.form.department_name_attribute_text"),
+            input_width: :medium
+          )
+
+          group.text_field(
+            name: :name_prefix,
+            label: SynchronizedTree.human_attribute_name(:name_prefix),
+            caption: I18n.t("ldap_departments.synchronized_trees.form.name_prefix_text"),
+            input_width: :medium
+          )
+
           group.text_field(
             name: :structure_filter_string,
             label: SynchronizedTree.human_attribute_name(:structure_filter_string),

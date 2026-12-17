@@ -116,9 +116,13 @@ module LdapDepartments
       ldap.with_connection do |connection|
         connection.search(base: tree.base_dn,
                           filter: tree.parsed_user_filter,
-                          attributes: ldap.search_attributes,
+                          attributes: user_search_attributes,
                           &)
       end
+    end
+
+    def user_search_attributes
+      ldap.search_attributes
     end
 
     # Two passes: remove everything no longer desired first, so a user moving between departments of

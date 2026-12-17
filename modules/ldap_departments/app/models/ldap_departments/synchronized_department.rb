@@ -47,7 +47,8 @@ module LdapDepartments
              inverse_of: :synchronized_department,
              dependent: :delete_all
 
-    validates :dn, presence: true
+    validates :dn, presence: true, if: -> { synchronized_tree&.organizational_unit? }
+    validates :source_key, presence: true, if: -> { synchronized_tree&.user_attribute? }
     validates :group, presence: true
     validates :ldap_auth_source, presence: true
 

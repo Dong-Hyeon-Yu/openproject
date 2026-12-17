@@ -111,6 +111,9 @@ module LdapDepartments
       params.expect(synchronized_tree: %i[name
                                           base_dn
                                           ldap_auth_source_id
+                                          source_type
+                                          department_name_attribute
+                                          name_prefix
                                           structure_filter_string
                                           ou_name_attribute
                                           guid_attribute

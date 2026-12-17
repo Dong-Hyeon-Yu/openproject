@@ -31,6 +31,11 @@ module LdapDepartments
   # Entry point for the department synchronization. For every configured tree it first mirrors the
   # organizational unit structure into departments and then assigns the users found below the base.
   class SynchronizationService
+    SERVICES = {
+      "organizational_unit" => [SynchronizeTreeService, SynchronizeMembersService],
+      "user_attribute" => [SynchronizeAttributeTreeService, SynchronizeAttributeMembersService]
+    }.freeze
+
     def self.synchronize!
       User.system.run_given do
         new.call
@@ -51,13 +56,23 @@ module LdapDepartments
     end
 
     def synchronize_tree(tree)
-      Rails.logger.info { "[LDAP departments] Synchronizing structure for tree '#{tree.name}'" }
-      SynchronizeTreeService.new(tree).call
-
-      Rails.logger.info { "[LDAP departments] Synchronizing members for tree '#{tree.name}'" }
-      SynchronizeMembersService.new(tree).call
+      tree_service, members_service = SERVICES.fetch(tree.source_type)
+      synchronize_structure(tree, tree_service)
+      synchronize_members(tree, members_service)
     rescue StandardError => e
       Rails.logger.error "[LDAP departments] Failed to synchronize tree '#{tree.name}': #{e.class}: #{e.message}"
+    end
+
+    private
+
+    def synchronize_structure(tree, service)
+      Rails.logger.info { "[LDAP departments] Synchronizing structure for tree '#{tree.name}'" }
+      service.new(tree).call
+    end
+
+    def synchronize_members(tree, service)
+      Rails.logger.info { "[LDAP departments] Synchronizing members for tree '#{tree.name}'" }
+      service.new(tree).call
     end
   end
 end

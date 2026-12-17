@@ -3,12 +3,15 @@ en:
   activerecord:
     attributes:
       ldap_departments/synchronized_department:
-        dn: "DN"
+        dn: "DN or attribute value"
         group: "Department"
         ldap_auth_source: "LDAP connection"
         users_count: "Members"
       ldap_departments/synchronized_tree:
         base_dn: "Base DN"
+        department_name_attribute: "Department attribute"
+        name_prefix: "Department name prefix"
+        source_type: "Department source"
         guid_attribute: "Unique identifier attribute"
         ldap_auth_source: "LDAP connection"
         name: "Name"
@@ -35,7 +38,10 @@ en:
         title: "LDAP department synchronization"
   ldap_departments:
     label_menu_item: "LDAP department synchronization"
-    label_synchronize: "Synchronize organizational units"
+    label_synchronize: "Synchronize departments"
+    source_types:
+      organizational_unit: "Organizational units"
+      user_attribute: "User department attribute"
     synchronized_departments:
       blankslate:
         description: "Run the synchronization to import the organizational units of this base DN as departments."
@@ -63,6 +69,10 @@ en:
         title: "Remove synchronization %{name}"
       form:
         auth_source_text: "Select which LDAP connection should be used."
+        department_name_attribute_text: >
+          Required for the user attribute source. Use the LDAP attribute that stores one department name per user.
+        name_prefix_text: >
+          Required for the user attribute source. Prefix every department name to keep it separate from team groups.
         base_dn_text: >
           Enter the base DN whose organizational units should be synchronized. Its direct child OUs
           become top-level departments. It must be below the base DN of the selected LDAP connection.
