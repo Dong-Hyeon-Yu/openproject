@@ -73,9 +73,13 @@ module LdapDepartments
 
     def synchronize_attribute_tree(tree, tree_service, members_service)
       OpenProject::Mutex.with_advisory_lock_transaction(tree.ldap_auth_source, ATTRIBUTE_LOCK_NAME) do
-        synchronize_structure(tree, tree_service)
-        synchronize_members(tree, members_service)
+        ensure_success!(synchronize_structure(tree, tree_service))
+        ensure_success!(synchronize_members(tree, members_service))
       end
+    end
+
+    def ensure_success!(result)
+      raise ActiveRecord::RecordNotSaved, result.message unless result.success?
     end
 
     def synchronize_structure(tree, service)

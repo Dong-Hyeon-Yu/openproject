@@ -181,8 +181,6 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     end
     before = synchronization_snapshot(jdoe, team_filter, member)
     allow(Rails.logger).to receive(:error).and_call_original
-    expect(Rails.logger).to receive(:error)
-      .with(/Failed to synchronize tree 'AD department': ActiveRecord::RecordNotSaved/).twice
 
     2.times do
       expect { described_class.synchronize! }
@@ -190,6 +188,8 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
         .and not_change(GroupUser, :count)
       expect(synchronization_snapshot(jdoe, team_filter, member)).to eq(before)
     end
+    expect(Rails.logger).to have_received(:error)
+      .with(/Failed to synchronize tree 'AD department': ActiveRecord::RecordNotSaved/).twice
   end
 
   it "revokes a department without changing teams, Reader, or team sync rows" do
