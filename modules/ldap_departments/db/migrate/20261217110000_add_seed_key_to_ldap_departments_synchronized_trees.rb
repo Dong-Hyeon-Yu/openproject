@@ -8,7 +8,7 @@ class AddSeedKeyToLdapDepartmentsSynchronizedTrees < ActiveRecord::Migration[8.1
               unique: true,
               name: "index_ldap_department_trees_on_source_and_seed_key"
 
-    Setting.seed_ldap.each do |source_name, options|
+    Setting.seed_ldap.to_h.each do |source_name, options|
       backfill_seed_key(source_name, options["department"])
     end
   end
