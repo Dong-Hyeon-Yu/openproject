@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require Rails.root.join("modules/ldap_departments/db/migrate/20261217110000_add_seed_key_to_ldap_departments_synchronized_trees")
 
 RSpec.describe EnvData::LdapSeeder do
   let(:seed_data) { Source::SeedData.new({}) }
@@ -110,6 +111,87 @@ RSpec.describe EnvData::LdapSeeder do
       expect(LdapDepartments::SynchronizedTree.find(tree_id).name).to eq("renamed")
       expect(team_filter.reload).to be_present
       expect(member.reload.roles).to contain_exactly(reader)
+    end
+
+    context "with a frozen custom-named tree written before seed keys" do
+      around do |example|
+        migrate_seed_key(:down)
+        example.run
+      ensure
+        migrate_seed_key(:up) unless LdapDepartments::SynchronizedTree.column_names.include?("seed_key")
+      end
+
+      it "adopts only the configured legacy tree and preserves its history on repeated seeds" do
+        fixture = create_legacy_department_fixture
+        before = department_fixture_state(fixture)
+        migrate_seed_key(:up)
+
+        expect { seeder.seed! }.not_to change(LdapDepartments::SynchronizedTree, :count)
+        expect(department_fixture_state(fixture)).to eq(before)
+        expect(fixture[:tree].reload.seed_key).to eq("department")
+        expect(fixture[:unrelated].reload.seed_key).to be_nil
+
+        expect { seeder.seed! }
+          .to not_change(LdapDepartments::SynchronizedTree, :count)
+          .and not_change(LdapDepartments::Membership, :count)
+          .and not_change(GroupUser, :count)
+      end
+
+      def migrate_seed_key(direction)
+        AddSeedKeyToLdapDepartmentsSynchronizedTrees.migrate(direction)
+        LdapDepartments::SynchronizedTree.reset_column_information
+      end
+
+      def create_legacy_department_fixture
+        Setting.seed_ldap["foo"]["department"]["base"] = "ou=users,dc=example,dc=com"
+        Setting.seed_ldap["foo"]["department"]["name"] = "legacy-department"
+        seed_team_filter
+        ldap = create(:ldap_auth_source, name: "foo", base_dn: "dc=example,dc=com")
+        tree = legacy_tree(ldap, base_dn: "ou=users,dc=example,dc=com")
+        unrelated = legacy_tree(ldap, base_dn: "ou=manual,dc=example,dc=com")
+        user = create(:user)
+        sync = create(:ldap_synchronized_department,
+                      synchronized_tree: tree,
+                      dn: nil,
+                      source_key: "platform")
+        sync.group.group_users.create!(user:)
+        tracking = LdapDepartments::Membership.create!(synchronized_department: sync, user:)
+        team_filter = create(:ldap_synchronized_filter,
+                             name: "teams",
+                             ldap_auth_source: ldap,
+                             base_dn: "ou=teams,dc=example,dc=com",
+                             filter_string: "(&(objectClass=group)(description=*))",
+                             group_name_attribute: "description",
+                             sync_users: false)
+        reader = Role.find_by(name: "Reader") || create(:project_role, name: "Reader", permissions: [:view_project])
+        member = create(:member, principal: user, project: create(:project), roles: [reader])
+        { tree:, unrelated:, sync:, tracking:, team_filter:, member: }
+      end
+
+      def legacy_tree(ldap_auth_source, base_dn:)
+        create(:ldap_synchronized_tree,
+               name: "legacy-department",
+               ldap_auth_source:,
+               base_dn:,
+               source_type: :user_attribute,
+               user_filter_string: "(objectClass=user)",
+               department_name_attribute: "department",
+               name_prefix: "[부서] ",
+               sync_users: false)
+      end
+
+      def department_fixture_state(fixture)
+        {
+          trees: LdapDepartments::SynchronizedTree.order(:id).pluck(:id, :name, :base_dn),
+          departments: LdapDepartments::SynchronizedDepartment.order(:id).pluck(:id, :synchronized_tree_id, :source_key),
+          groups: Group.order(:id).pluck(:id, :lastname),
+          group_users: GroupUser.order(:id).pluck(:id, :group_id, :user_id),
+          tracking: LdapDepartments::Membership.order(:id).pluck(:id, :synchronized_department_id, :user_id),
+          team: fixture[:team_filter].reload.attributes.slice("id", "ldap_auth_source_id", "base_dn",
+                                                              "filter_string", "group_name_attribute"),
+          roles: fixture[:member].reload.member_roles.order(:id).pluck(:id, :role_id)
+        }
+      end
     end
   end
 end

@@ -94,6 +94,18 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     create(:member, principal: user, project: create(:project), roles: [reader])
   end
 
+  def synchronization_snapshot(user, team_filter, member)
+    {
+      groups: Group.order(:id).pluck(:id, :lastname),
+      user_groups: GroupUser.where(user:).order(:id).pluck(:id, :group_id, :user_id),
+      tracking: LdapDepartments::Membership.where(user:).order(:id).pluck(:id, :synchronized_department_id, :user_id),
+      team: team_filter.reload.attributes.slice("id", "ldap_auth_source_id", "base_dn",
+                                                "filter_string", "group_name_attribute"),
+      team_tracking: LdapGroups::Membership.order(:id).pluck(:id, :group_id, :user_id),
+      roles: member.reload.member_roles.order(:id).pluck(:id, :role_id)
+    }
+  end
+
   it "creates departments and teams without assigning privileges" do
     users = users_with_teams
     partners = users.last
@@ -133,6 +145,26 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
       .and not_change(LdapDepartments::Membership, :count)
       .and not_change(GroupUser, :count)
     expect(member.reload.roles).to contain_exactly(reader)
+  end
+
+  it "preserves teams, roles, and both membership records after a failed move" do
+    jdoe = users_with_teams.first
+    member = reader_membership(jdoe)
+    team_filter = LdapGroups::SynchronizedFilter.find_by!(name: "teams")
+    untracked = create(:department, lastname: "Untracked")
+    untracked.group_users.create!(user: jdoe)
+
+    employee.with_connection do |connection|
+      expect(connection.replace_attribute("uid=jdoe,ou=employees,dc=example,dc=com", :department,
+                                          "Search")).to be(true)
+    end
+    before = synchronization_snapshot(jdoe, team_filter, member)
+
+    2.times do
+      result = LdapDepartments::SynchronizeUserService.new(jdoe).call
+      expect(result).to be_failure
+      expect(synchronization_snapshot(jdoe, team_filter, member)).to eq(before)
+    end
   end
 
   it "revokes a department without changing teams, Reader, or team sync rows" do

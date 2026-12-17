@@ -1,0 +1,77 @@
+# frozen_string_literal: true
+
+require_relative "../../spec_helper"
+
+RSpec.describe LdapDepartments::SynchronizedDepartment,
+               "with real database commits",
+               :aggregate_failures,
+               use_transactional_fixtures: false do
+  include_context "with real database commits"
+
+  let(:user) { create(:user) }
+  let(:tree) do
+    create(:ldap_synchronized_tree,
+           source_type: :user_attribute,
+           department_name_attribute: "department",
+           name_prefix: "[부서] ")
+  end
+  let(:department) { create(:department, lastname: "[부서] Platform") }
+  let(:target_department) { create(:department, lastname: "[부서] Search") }
+  let(:sync) do
+    create(:ldap_synchronized_department,
+           synchronized_tree: tree,
+           group: department,
+           dn: nil,
+           source_key: "platform")
+  end
+  let(:target_sync) do
+    create(:ldap_synchronized_department,
+           synchronized_tree: tree,
+           group: target_department,
+           dn: nil,
+           source_key: "search")
+  end
+
+  it "does not commit tracking when group validation rejects an addition" do
+    sync
+    untracked = create(:department, lastname: "Untracked")
+    untracked.group_users.create!(user:)
+    before = membership_state
+
+    expect { within_source_lock { sync.add_members!([user]) } }
+      .to raise_error(ActiveRecord::RecordNotSaved, /already part of department/)
+    expect(membership_state).to eq(before)
+  end
+
+  it "restores a completed removal when a later addition fails validation" do
+    sync.add_members!([user])
+    untracked = create(:department, lastname: "Untracked")
+    untracked.group_users.create!(user:)
+    target_sync
+    before = membership_state
+
+    expect do
+      within_source_lock do
+        sync.remove_members!([user])
+        target_sync.add_members!([user])
+      end
+    end.to raise_error(ActiveRecord::RecordNotSaved, /already part of department/)
+    expect(membership_state).to eq(before)
+  end
+
+  def within_source_lock(&)
+    OpenProject::Mutex.with_advisory_lock_transaction(
+      tree.ldap_auth_source,
+      LdapDepartments::SynchronizationService::ATTRIBUTE_LOCK_NAME,
+      &
+    )
+  end
+
+  def membership_state
+    {
+      tracking: LdapDepartments::Membership.order(:id).pluck(:id, :synchronized_department_id, :user_id),
+      groups: GroupUser.order(:id).pluck(:id, :group_id, :user_id),
+      counters: described_class.order(:id).pluck(:id, :users_count)
+    }
+  end
+end
