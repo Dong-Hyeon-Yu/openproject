@@ -28,8 +28,13 @@
 #++
 
 module LdapDepartments
-  # Creates flat departments from unique values of a user attribute.
   class SynchronizeAttributeTreeService < SynchronizeTreeService
+    def call
+      OpenProject::Mutex.with_advisory_lock_transaction(ldap, SynchronizationService::ATTRIBUTE_LOCK_NAME) do
+        super
+      end
+    end
+
     def synchronize!
       values = department_values
       seen = values.keys.sort.map { |key| synchronize_value(values[key]).source_key }
@@ -93,9 +98,9 @@ module LdapDepartments
     end
 
     def prune_removed(seen)
-      departments = tree.synchronized_departments
-      departments = departments.where.not(source_key: seen) if seen.any?
-      departments.find_each do |sync|
+      tree.synchronized_departments.find_each do |sync|
+        next if seen.include?(sync.source_key)
+
         sync.remove_members!(sync.users.pluck(:user_id))
         sync.destroy!
       end

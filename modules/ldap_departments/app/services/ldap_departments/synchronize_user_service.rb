@@ -28,7 +28,6 @@
 #++
 
 module LdapDepartments
-  # Reconciles one user's LDAP-owned department memberships after login.
   class SynchronizeUserService
     attr_reader :user, :ldap
 
@@ -39,7 +38,7 @@ module LdapDepartments
 
     def call
       User.system.run_given do
-        OpenProject::Mutex.with_advisory_lock_transaction(ldap, self.class.name) do
+        OpenProject::Mutex.with_advisory_lock_transaction(ldap, SynchronizationService::ATTRIBUTE_LOCK_NAME) do
           reconcile
         end
       end

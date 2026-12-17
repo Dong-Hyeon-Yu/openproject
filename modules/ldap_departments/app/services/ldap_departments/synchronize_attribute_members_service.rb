@@ -28,7 +28,6 @@
 #++
 
 module LdapDepartments
-  # Assigns existing users to flat departments represented by a user attribute.
   class SynchronizeAttributeMembersService < SynchronizeMembersService
     private
 
@@ -46,7 +45,6 @@ module LdapDepartments
       ldap.search_attributes | [tree.department_name_attribute]
     end
 
-    # Only memberships owned by an LDAP department sync may be relocated automatically.
     def relocate_from_other_departments(user_ids, keep_group_id)
       Membership.where(user_id: user_ids).includes(:synchronized_department).find_each do |membership|
         sync = membership.synchronized_department

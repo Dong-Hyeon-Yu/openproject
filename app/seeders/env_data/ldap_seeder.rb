@@ -38,6 +38,7 @@ module EnvData
 
     KNOWN_FILTER_KEYS = %w[base filter sync_users group_attribute].freeze
     KNOWN_DEPARTMENT_KEYS = %w[name base filter attribute name_prefix sync_users].freeze
+    DEPARTMENT_SEED_KEY = "department"
 
     def seed_data!
       print_status "    ↳ Creating LDAP connection" do
@@ -128,12 +129,21 @@ module EnvData
     end
 
     def update_department(ldap, options)
-      return if options.blank?
+      trees = ::LdapDepartments::SynchronizedTree.where(
+        ldap_auth_source: ldap,
+        seed_key: DEPARTMENT_SEED_KEY
+      )
+      return trees.destroy_all if options.blank?
 
-      name = options.fetch("name", "department")
-      tree = ::LdapDepartments::SynchronizedTree.find_or_initialize_by(ldap_auth_source: ldap, name:)
+      tree = trees.first_or_initialize
+      tree.name = options.fetch("name", DEPARTMENT_SEED_KEY)
       print_ldap_status(tree)
-      tree.attributes = {
+      tree.attributes = seeded_department_attributes(ldap, options)
+      tree.save!
+    end
+
+    def seeded_department_attributes(ldap, options)
+      {
         source_type: :user_attribute,
         base_dn: options["base"].presence || ldap.base_dn,
         user_filter_string: options["filter"].presence,
@@ -141,7 +151,6 @@ module EnvData
         name_prefix: options["name_prefix"],
         sync_users: ActiveRecord::Type::Boolean.new.deserialize(options.fetch("sync_users", false))
       }
-      tree.save!
     end
 
     def synchronize_departments
