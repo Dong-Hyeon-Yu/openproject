@@ -60,7 +60,7 @@ module LdapDepartments
     def add_members!(new_users)
       return if new_users.empty?
 
-      self.class.transaction do
+      self.class.transaction(requires_new: true) do
         memberships = new_users.to_a.map { |user| { synchronized_department_id: id, user_id: user_id(user) } }
         ::LdapDepartments::Membership.insert_all memberships, unique_by: %i[user_id synchronized_department_id]
 
@@ -77,7 +77,7 @@ module LdapDepartments
 
       user_ids = users_to_remove.map { |user| user_id(user) }
 
-      self.class.transaction do
+      self.class.transaction(requires_new: true) do
         users.delete users.where(user_id: user_ids).select(:id)
         remove_members_from_group(user_ids)
       end
@@ -110,7 +110,7 @@ module LdapDepartments
 
       call.on_failure do
         Rails.logger.error "[LDAP departments] Failed to add users #{user_ids} to #{group.name}: #{call.message}"
-        raise ActiveRecord::Rollback
+        raise ActiveRecord::RecordNotSaved, call.message
       end
     end
 
@@ -125,7 +125,7 @@ module LdapDepartments
 
       call.on_failure do
         Rails.logger.error "[LDAP departments] Failed to remove users #{user_ids} from #{group.name}: #{call.message}"
-        raise ActiveRecord::Rollback
+        raise ActiveRecord::RecordNotSaved, call.message
       end
     end
     # rubocop:enable Metrics/AbcSize

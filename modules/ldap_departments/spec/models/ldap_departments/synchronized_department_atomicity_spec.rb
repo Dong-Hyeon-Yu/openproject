@@ -39,7 +39,7 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
     before = membership_state
 
     expect { within_source_lock { sync.add_members!([user]) } }
-      .to raise_error(ActiveRecord::RecordNotSaved, /already part of department/)
+      .to raise_error(ActiveRecord::RecordNotSaved, /already a member of department/)
     expect(membership_state).to eq(before)
   end
 
@@ -55,7 +55,7 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
         sync.remove_members!([user])
         target_sync.add_members!([user])
       end
-    end.to raise_error(ActiveRecord::RecordNotSaved, /already part of department/)
+    end.to raise_error(ActiveRecord::RecordNotSaved, /already a member of department/)
     expect(membership_state).to eq(before)
   end
 
