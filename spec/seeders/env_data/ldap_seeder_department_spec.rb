@@ -34,6 +34,27 @@ RSpec.describe EnvData::LdapSeeder do
       allow(LdapDepartments::SynchronizationJob).to receive(:perform_now)
     end
 
+    def seed_team_filter
+      Setting.seed_ldap["foo"]["groupfilter"] = {
+        "teams" => {
+          "base" => "ou=teams,dc=example,dc=com",
+          "filter" => "(&(objectClass=group)(description=*))",
+          "group_attribute" => "description",
+          "sync_users" => false
+        }
+      }
+    end
+
+    def remove_department_config
+      Setting.seed_ldap["foo"].delete("department")
+    end
+
+    def create_team_filter
+      seed_team_filter
+      seeder.seed!
+      LdapGroups::SynchronizedFilter.find_by!(name: "teams")
+    end
+
     it "upserts the native tree and synchronizes it without changing team settings" do
       expect { seeder.seed! }.to change(LdapDepartments::SynchronizedTree, :count).by(1)
 
@@ -50,6 +71,45 @@ RSpec.describe EnvData::LdapSeeder do
 
       expect { seeder.seed! }.not_to change(LdapDepartments::SynchronizedTree, :count)
       expect(tree.reload.name_prefix).to eq("[부서] ")
+    end
+
+    it "removes only its former tree when config is deleted" do
+      Setting.seed_ldap["foo"]["department"]["base"] = "ou=users,dc=example,dc=com"
+      team_filter = create_team_filter
+      ldap = LdapAuthSource.find_by!(name: "foo")
+      tree = ldap.ldap_departments_synchronized_trees.find_by!(department_name_attribute: "department")
+      manual_tree = create(:ldap_synchronized_tree,
+                           ldap_auth_source: ldap,
+                           base_dn: "ou=manual,dc=example,dc=com")
+      user = create(:user)
+      reader = Role.find_by(name: "Reader") || create(:project_role, name: "Reader", permissions: [:view_project])
+      member = create(:member, principal: user, project: create(:project), roles: [reader])
+
+      remove_department_config
+      expect { seeder.seed! }.to change(LdapDepartments::SynchronizedTree, :count).by(-1)
+
+      expect(LdapDepartments::SynchronizedTree.exists?(tree.id)).to be(false)
+      expect(manual_tree.reload).to be_present
+      expect(team_filter.reload).to be_present
+      expect(member.reload.roles).to contain_exactly(reader)
+    end
+
+    it "renames one tree without overlap and preserves teams and Reader" do
+      team_filter = create_team_filter
+      ldap = LdapAuthSource.find_by!(name: "foo")
+      tree = ldap.ldap_departments_synchronized_trees.find_by!(name: "department")
+      tree_id = tree.id
+      user = create(:user)
+      reader = Role.find_by(name: "Reader") || create(:project_role, name: "Reader", permissions: [:view_project])
+      member = create(:member, principal: user, project: create(:project), roles: [reader])
+
+      Setting.seed_ldap["foo"]["department"]["name"] = "renamed"
+      expect { seeder.seed! }.not_to change(LdapDepartments::SynchronizedTree, :count)
+      expect(LdapDepartments::SynchronizedTree.find(tree_id).name).to eq("renamed")
+      expect { seeder.seed! }.not_to change(LdapDepartments::SynchronizedTree, :count)
+      expect(LdapDepartments::SynchronizedTree.find(tree_id).name).to eq("renamed")
+      expect(team_filter.reload).to be_present
+      expect(member.reload.roles).to contain_exactly(reader)
     end
   end
 end
