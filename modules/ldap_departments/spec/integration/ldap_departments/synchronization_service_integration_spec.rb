@@ -102,6 +102,7 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
       team: team_filter.reload.attributes.slice("id", "ldap_auth_source_id", "base_dn",
                                                 "filter_string", "group_name_attribute"),
       team_tracking: LdapGroups::Membership.order(:id).pluck(:id, :group_id, :user_id),
+      counters: LdapDepartments::SynchronizedDepartment.order(:id).pluck(:id, :users_count),
       roles: member.reload.member_roles.order(:id).pluck(:id, :role_id)
     }
   end
@@ -163,6 +164,30 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     2.times do
       result = LdapDepartments::SynchronizeUserService.new(jdoe).call
       expect(result).to be_failure
+      expect(synchronization_snapshot(jdoe, team_filter, member)).to eq(before)
+    end
+  end
+
+  it "rolls back a scheduled department move when adding the target fails" do
+    jdoe = users_with_teams.first
+    member = reader_membership(jdoe)
+    team_filter = LdapGroups::SynchronizedFilter.find_by!(name: "teams")
+    untracked = create(:department, lastname: "Untracked")
+    untracked.group_users.create!(user: jdoe)
+
+    employee.with_connection do |connection|
+      expect(connection.replace_attribute("uid=jdoe,ou=employees,dc=example,dc=com", :department,
+                                          "Search")).to be(true)
+    end
+    before = synchronization_snapshot(jdoe, team_filter, member)
+    allow(Rails.logger).to receive(:error).and_call_original
+    expect(Rails.logger).to receive(:error)
+      .with(/Failed to synchronize tree 'AD department': ActiveRecord::RecordNotSaved/).twice
+
+    2.times do
+      expect { described_class.synchronize! }
+        .to not_change(LdapDepartments::Membership, :count)
+        .and not_change(GroupUser, :count)
       expect(synchronization_snapshot(jdoe, team_filter, member)).to eq(before)
     end
   end
