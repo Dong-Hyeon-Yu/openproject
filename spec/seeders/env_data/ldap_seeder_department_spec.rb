@@ -121,6 +121,14 @@ RSpec.describe EnvData::LdapSeeder do
         migrate_seed_key(:up) unless LdapDepartments::SynchronizedTree.column_names.include?("seed_key")
       end
 
+      it "migrates a fresh database without LDAP seed configuration" do
+        allow(Setting).to receive(:seed_ldap).and_return(nil)
+
+        migrate_seed_key(:up)
+
+        expect(LdapDepartments::SynchronizedTree.column_names).to include("seed_key")
+      end
+
       it "adopts only the configured legacy tree and preserves its history on repeated seeds" do
         fixture = create_legacy_department_fixture
         before = department_fixture_state(fixture)
