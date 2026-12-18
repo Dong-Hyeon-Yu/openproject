@@ -59,15 +59,20 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
            source_key: "search")
   end
 
-  it "does not commit tracking when group validation rejects an addition" do
+  it "does not commit tracking when the department update rejects an addition" do
     sync
     untracked = create(:department, lastname: "Untracked")
     untracked.group_users.create!(user:)
     before = membership_state
     sync.users.load
+    update_service = instance_spy(Groups::UpdateService)
+    allow(Groups::UpdateService).to receive(:new).and_return(update_service)
+    allow(update_service).to receive(:call)
+      .with(add_user_ids: [user.id])
+      .and_return(ServiceResult.failure(message: "transient addition failure"))
 
     expect { within_source_lock { sync.add_members!([user]) } }
-      .to raise_error(ActiveRecord::RecordNotSaved, /already a member of department/)
+      .to raise_error(ActiveRecord::RecordNotSaved, /transient addition failure/)
     expect(membership_state).to eq(before)
     expect(sync.users_count).to eq(0)
     expect(sync.users).to be_empty
@@ -98,14 +103,82 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
     untracked.group_users.create!(user:)
     target_sync
     before = membership_state
+    update_service = instance_spy(Groups::UpdateService)
+    allow(Groups::UpdateService).to receive(:new).and_return(update_service)
+    allow(update_service).to receive(:call)
+      .with(remove_user_ids: [user.id])
+      .and_return(ServiceResult.success)
+    allow(update_service).to receive(:call)
+      .with(add_user_ids: [user.id])
+      .and_return(ServiceResult.failure(message: "transient addition failure"))
 
     expect do
       within_source_lock do
         sync.remove_members!([user])
         target_sync.add_members!([user])
       end
-    end.to raise_error(ActiveRecord::RecordNotSaved, /already a member of department/)
+    end.to raise_error(ActiveRecord::RecordNotSaved, /transient addition failure/)
     expect(membership_state).to eq(before)
+  end
+
+  it "atomically relocates every conflicting department state and retries after a transient failure" do
+    target_sync
+    other_ldap = create(:ldap_auth_source, name: "Other connection")
+    other_tree = create(:ldap_synchronized_tree,
+                        ldap_auth_source: other_ldap,
+                        source_type: :organizational_unit)
+    other_sync = create(:ldap_synchronized_department,
+                        synchronized_tree: other_tree,
+                        group: create(:department, lastname: "Other connection"),
+                        dn: "ou=Other,dc=example,dc=com")
+    stale_sync = create(:ldap_synchronized_department,
+                        synchronized_tree: other_tree,
+                        group: create(:department, lastname: "Stale"),
+                        dn: "ou=Stale,dc=example,dc=com")
+    untracked = create(:department, lastname: "Untracked")
+    team = create(:group, members: [user])
+
+    [sync.group, other_sync.group, untracked].each { |group| group.group_users.create!(user:) }
+    [sync, other_sync, stale_sync].each do |department_sync|
+      LdapDepartments::Membership.create!(synchronized_department: department_sync, user:)
+      described_class.reset_counters(department_sync.id, :users)
+      department_sync.reload
+    end
+    before = membership_state
+    removal_attempts = 0
+    original_new = Groups::UpdateService.method(:new)
+    allow(Groups::UpdateService).to receive(:new) do |**args|
+      update_service = original_new.call(**args)
+      if args[:model].organizational_unit? && args[:model].id != target_department.id
+        removal_attempts += 1
+        if removal_attempts == 2
+          allow(update_service).to receive(:call)
+            .with(remove_user_ids: [user.id])
+            .and_return(ServiceResult.failure(message: "second relocation failure"))
+        end
+      end
+      update_service
+    end
+
+    expect { target_sync.add_members!([user]) }
+      .to raise_error(ActiveRecord::RecordNotSaved, /second relocation failure/)
+    expect(removal_attempts).to eq(2)
+    expect(membership_state).to eq(before)
+
+    allow(Groups::UpdateService).to receive(:new).and_call_original
+    target_sync.add_members!([user])
+
+    actual_group_ids = GroupUser.joins(:group)
+      .merge(Group.organizational_units)
+      .where(user:)
+      .pluck(:group_id)
+    expect(actual_group_ids).to contain_exactly(target_department.id)
+    expect(LdapDepartments::Membership.where(user:).pluck(:synchronized_department_id))
+      .to contain_exactly(target_sync.id)
+    expect([sync, other_sync, stale_sync].map { |department_sync| department_sync.reload.users_count })
+      .to eq([0, 0, 0])
+    expect(target_sync.reload.users_count).to eq(1)
+    expect(team.reload.users).to include(user)
   end
 
   def within_source_lock(&)

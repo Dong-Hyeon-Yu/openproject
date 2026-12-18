@@ -55,13 +55,13 @@ RSpec.describe LdapDepartments::SynchronizeAttributeMembersService do
   let(:project_member) { create(:member, principal: user, project:, roles: [reader]) }
   let(:user_entries) { [] }
 
-  def user_entry(department)
-    entry = Net::LDAP::Entry.new("uid=jdoe,dc=example,dc=com")
+  def user_entry(department, login: "jdoe")
+    entry = Net::LDAP::Entry.new("uid=#{login},dc=example,dc=com")
     entry[:objectClass] = ["person"]
-    entry[:uid] = ["jdoe"]
+    entry[:uid] = [login]
     entry[:givenName] = ["Given"]
     entry[:sn] = ["Surname"]
-    entry[:mail] = ["jdoe@example.com"]
+    entry[:mail] = ["#{login}@example.com"]
     entry[:department] = [department] unless department.nil?
     entry
   end
@@ -91,6 +91,64 @@ RSpec.describe LdapDepartments::SynchronizeAttributeMembersService do
     expect(team.reload.users).to include(user)
     expect(project_member.reload.principal).to eq(user)
     expect(project_member.roles).to contain_exactly(reader)
+  end
+
+  it "relocates an untracked OU-tree membership when applying an attribute department" do
+    other_ldap = create(:ldap_auth_source,
+                        name: "Other OU connection",
+                        base_dn: "ou=legacy,dc=example,dc=com")
+    old_tree = create(:ldap_synchronized_tree,
+                      ldap_auth_source: other_ldap,
+                      base_dn: "ou=legacy,dc=example,dc=com",
+                      source_type: :organizational_unit)
+    old_sync = create(:ldap_synchronized_department,
+                      synchronized_tree: old_tree,
+                      group: create(:department, lastname: "Old OU"),
+                      dn: "ou=Old,ou=legacy,dc=example,dc=com")
+    old_sync.group.group_users.create!(user:)
+    new_sync = synchronize_department("New")
+    user_entries << user_entry("New")
+
+    expect(service_call).to be_success
+
+    expect(old_sync.group.reload.users).not_to include(user)
+    expect(new_sync.group.reload.users).to contain_exactly(user)
+    expect(LdapDepartments::Membership.where(user:).pluck(:synchronized_department_id))
+      .to contain_exactly(new_sync.id)
+    expect(team.reload.users).to include(user)
+  end
+
+  it "rolls back valid later departments when the attribute run has an earlier failure" do
+    second_user = create(:user, login: "asmith", ldap_auth_source:)
+    failing_sync = synchronize_department("Frontend")
+    valid_sync = synchronize_department("Backend")
+    user_entries << user_entry("Frontend")
+    user_entries << user_entry("Backend", login: "asmith")
+    original_new = Groups::UpdateService.method(:new)
+    allow(Groups::UpdateService).to receive(:new) do |**args|
+      update_service = original_new.call(**args)
+      if args[:model].id == failing_sync.group_id
+        allow(update_service).to receive(:call)
+          .with(add_user_ids: [user.id])
+          .and_return(ServiceResult.failure(message: "attribute addition failure"))
+      end
+      update_service
+    end
+
+    allow(Rails.logger).to receive(:error).and_call_original
+    LdapDepartments::SynchronizationService.synchronize_tree!(tree)
+    expect(Rails.logger).to have_received(:error).with(/attribute addition failure/).at_least(:once)
+
+    expect(failing_sync.group.reload.users).not_to include(user)
+    expect(valid_sync.group.reload.users).not_to include(second_user)
+    expect(LdapDepartments::Membership.where(user: [user, second_user])).to be_empty
+
+    allow(Groups::UpdateService).to receive(:new).and_call_original
+    LdapDepartments::SynchronizationService.synchronize_tree!(tree)
+
+    expect(failing_sync.group.reload.users).to contain_exactly(user)
+    expect(valid_sync.group.reload.users).to contain_exactly(second_user)
+    expect([failing_sync, valid_sync].map { |department_sync| department_sync.reload.users_count }).to eq([1, 1])
   end
 
   it "does not assign a missing attribute to a legacy nil-key department" do

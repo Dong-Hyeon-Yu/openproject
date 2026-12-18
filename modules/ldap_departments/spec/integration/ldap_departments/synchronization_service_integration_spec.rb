@@ -190,7 +190,7 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     expect(member.reload.roles).to contain_exactly(reader)
   end
 
-  it "preserves teams, roles, and both membership records after a failed move" do
+  it "relocates an untracked department on login while preserving teams and roles" do
     jdoe = users_with_teams.first
     member = reader_membership(jdoe)
     team_filter = LdapGroups::SynchronizedFilter.find_by!(name: "teams")
@@ -201,13 +201,13 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
       expect(connection.replace_attribute("uid=jdoe,ou=employees,dc=example,dc=com", :department,
                                           "Search")).to be(true)
     end
-    before = synchronization_snapshot(jdoe, team_filter, member)
 
-    2.times do
-      result = LdapDepartments::SynchronizeUserService.new(jdoe).call
-      expect(result).to be_failure
-      expect(synchronization_snapshot(jdoe, team_filter, member)).to eq(before)
-    end
+    result = LdapDepartments::SynchronizeUserService.new(jdoe).call
+    expect(result).to be_success
+
+    source = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "platform")
+    target = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "search")
+    assert_completed_move(jdoe, member, team_filter, source, target)
   end
 
   it "rolls back a scheduled department move when adding the target fails" do
@@ -223,6 +223,16 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     end
     before = synchronization_snapshot(jdoe, team_filter, member)
     allow(Rails.logger).to receive(:error).and_call_original
+    target = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "search")
+    update_service = Groups::UpdateService.method(:new)
+    allow(Groups::UpdateService).to receive(:new) do |**arguments|
+      update = update_service.call(**arguments)
+      if arguments[:model].id == target.group_id
+        failure = ServiceResult.failure(message: "injected target addition failure")
+        allow(update).to receive(:call).with(add_user_ids: [jdoe.id]).and_return(failure)
+      end
+      update
+    end
 
     2.times do
       expect { described_class.synchronize! }
@@ -233,7 +243,7 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     expect(Rails.logger).to have_received(:error)
       .with(/Failed to synchronize tree 'AD department': ActiveRecord::RecordNotSaved/).twice
 
-    untracked.group_users.where(user: jdoe).delete_all
+    allow(Groups::UpdateService).to receive(:new).and_call_original
     described_class.synchronize!
     source = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "platform")
     target = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "search")

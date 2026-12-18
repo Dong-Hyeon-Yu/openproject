@@ -106,6 +106,53 @@ RSpec.describe LdapDepartments::SynchronizeUserService, with_ee: %i[ldap_groups]
     expect(user.reload).to be_active
   end
 
+  it "relocates a user from an OU-tree department on login" do
+    other_ldap = create(:ldap_auth_source,
+                        name: "Other OU connection",
+                        base_dn: "ou=legacy,dc=example,dc=com")
+    old_tree = create(:ldap_synchronized_tree,
+                      ldap_auth_source: other_ldap,
+                      base_dn: "ou=legacy,dc=example,dc=com",
+                      source_type: :organizational_unit)
+    old_sync = create(:ldap_synchronized_department,
+                      synchronized_tree: old_tree,
+                      group: create(:department, lastname: "Old OU"),
+                      dn: "ou=Old,ou=legacy,dc=example,dc=com")
+    old_sync.add_members!([user])
+
+    expect(service_call).to be_success
+
+    new_sync = tree.synchronized_departments.find_by!(source_key: "platform")
+    expect(old_sync.group.reload.users).not_to include(user)
+    expect(old_sync.users.reload).to be_empty
+    expect(new_sync.group.reload.users).to contain_exactly(user)
+    expect(team.reload.users).to include(user)
+  end
+
+  it "relocates a user from another connection's attribute department on login" do
+    other_ldap = create(:ldap_auth_source, name: "Other attribute connection")
+    other_tree = create(:ldap_synchronized_tree,
+                        ldap_auth_source: other_ldap,
+                        source_type: :user_attribute,
+                        department_name_attribute: "department",
+                        name_prefix: "[부서] ")
+    old_sync = create(:ldap_synchronized_department,
+                      synchronized_tree: other_tree,
+                      group: create(:department, lastname: "Other connection"),
+                      dn: nil,
+                      source_key: "platform")
+    old_sync.add_members!([user])
+
+    expect(service_call).to be_success
+
+    new_sync = tree.synchronized_departments.find_by!(source_key: "platform")
+    expect(old_sync.group.reload.users).not_to include(user)
+    expect(old_sync.users.reload).to be_empty
+    expect(old_sync.reload.users_count).to eq(0)
+    expect(new_sync.group.reload.users).to contain_exactly(user)
+    expect(team.reload.users).to include(user)
+  end
+
   context "when the LDAP groups feature is not allowed" do
     before do
       allow(EnterpriseToken).to receive(:allows_to?).with(:ldap_groups).and_return(false)
