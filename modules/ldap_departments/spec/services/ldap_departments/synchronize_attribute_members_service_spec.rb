@@ -66,6 +66,21 @@ RSpec.describe LdapDepartments::SynchronizeAttributeMembersService do
     expect(project_member.roles).to contain_exactly(reader)
   end
 
+  it "does not assign a missing attribute to a legacy nil-key department" do
+    tree.update!(source_type: :organizational_unit, department_name_attribute: nil, name_prefix: nil)
+    create(:ldap_synchronized_department,
+           synchronized_tree: tree,
+           group: create(:department, lastname: "Legacy"),
+           dn: "ou=Legacy,dc=example,dc=com",
+           source_key: nil)
+    tree.update!(source_type: :user_attribute, department_name_attribute: "department", name_prefix: "[부서] ")
+    user_entries << user_entry(nil)
+
+    expect { expect(service_call).to be_success }
+      .to not_change(LdapDepartments::Membership, :count)
+      .and not_change(GroupUser, :count)
+  end
+
   it "revokes a blank department without changing the user status or other memberships" do
     sync = synchronize_department("Platform")
     sync.add_members!([user])

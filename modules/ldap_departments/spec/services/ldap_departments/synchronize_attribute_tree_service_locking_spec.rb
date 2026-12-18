@@ -25,10 +25,20 @@ RSpec.describe LdapDepartments::SynchronizeAttributeTreeService,
   let(:tree_service) { described_class.new(tree) }
   let(:connection) { instance_double(Net::LDAP) }
 
-  it "preserves login membership created after the full-tree snapshot" do
-    expect(run_concurrent_reconciliation).to all(be_success)
+  it "does not block login during the full-tree synchronization and reconciles on the next run" do
+    full_tree_result, login_result, login_finished_during_lock = run_concurrent_reconciliation
+    expect(full_tree_result).to be_success
+    expect(login_result).to be_failure
+    expect(login_result.message).to include("currently running")
+    expect(login_finished_during_lock).to be(true)
+    expect(tree.synchronized_departments).to be_empty
+
+    allow(tree_service).to receive(:department_values).and_return(["Fresh"])
+    allow(described_class).to receive(:new).with(tree).and_return(tree_service)
+    LdapDepartments::SynchronizationService.synchronize_tree(tree)
 
     sync = tree.synchronized_departments.find_by!(source_key: "fresh")
+
     expect(sync.group.reload.users).to contain_exactly(user)
     expect(sync.reload.users.where(user:)).to exist
   end
@@ -40,9 +50,9 @@ RSpec.describe LdapDepartments::SynchronizeAttributeTreeService,
     full_tree = run_full_tree_sync(snapshot_started, release_prune)
     login = run_login_sync(login_finished)
     Timeout.timeout(10) { snapshot_started.pop }
-    login_finished.wait(1)
+    login_finished_during_lock = login_finished.wait(1)
     release_prune << true
-    [Timeout.timeout(10) { full_tree.value }, Timeout.timeout(10) { login.value }]
+    [Timeout.timeout(10) { full_tree.value }, Timeout.timeout(10) { login.value }, login_finished_during_lock]
   ensure
     release_prune << true if release_prune
     [full_tree, login].compact.each do |thread|

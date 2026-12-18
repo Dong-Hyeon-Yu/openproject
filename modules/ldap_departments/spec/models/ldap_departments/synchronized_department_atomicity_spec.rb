@@ -37,10 +37,31 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
     untracked = create(:department, lastname: "Untracked")
     untracked.group_users.create!(user:)
     before = membership_state
+    sync.users.load
 
     expect { within_source_lock { sync.add_members!([user]) } }
       .to raise_error(ActiveRecord::RecordNotSaved, /already a member of department/)
     expect(membership_state).to eq(before)
+    expect(sync.users_count).to eq(0)
+    expect(sync.users).to be_empty
+  end
+
+  it "retains tracking, group membership, and in-memory state after a failed removal" do
+    sync.add_members!([user])
+    before = membership_state
+    sync.users.load
+    update_service = instance_spy(Groups::UpdateService)
+    allow(Groups::UpdateService).to receive(:new).and_return(update_service)
+    allow(update_service).to receive(:call)
+      .with(remove_user_ids: [user.id])
+      .and_return(ServiceResult.failure(message: "transient removal failure"))
+
+    expect { within_source_lock { sync.remove_members!([user]) } }
+      .to raise_error(ActiveRecord::RecordNotSaved, /transient removal failure/)
+
+    expect(membership_state).to eq(before)
+    expect(sync.users_count).to eq(1)
+    expect(sync.users.map(&:user_id)).to eq([user.id])
   end
 
   it "restores a completed removal when a later addition fails validation" do

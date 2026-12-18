@@ -79,6 +79,25 @@ RSpec.describe LdapDepartments::SynchronizeUserService do
     expect(user.reload).to be_active
   end
 
+  context "when the LDAP groups feature is not allowed" do
+    before do
+      allow(EnterpriseToken).to receive(:allows_to?).with(:ldap_groups).and_return(false)
+    end
+
+    it "returns failure without creating department memberships" do
+      expect(service_call).to be_failure
+      expect(LdapDepartments::Membership).to be_empty
+      expect(team.reload.users).to include(user)
+    end
+  end
+
+  context "with the feature explicitly unlocked, without a license token", with_config: { unlocked_features: ["ldap_groups"] } do
+    it "preserves authorized CE synchronization" do
+      expect(EnterpriseToken.allows_to?(:ldap_groups)).to be(true)
+      expect(service_call).to be_success
+    end
+  end
+
   it "does not replace a current department when login returns multiple entries" do
     sync = LdapDepartments::SynchronizeAttributeTreeService.new(tree).synchronize_value("Platform")
     sync.add_members!([user])

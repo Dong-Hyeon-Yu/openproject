@@ -190,6 +190,23 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     end
     expect(Rails.logger).to have_received(:error)
       .with(/Failed to synchronize tree 'AD department': ActiveRecord::RecordNotSaved/).twice
+
+    untracked.group_users.where(user: jdoe).delete_all
+    described_class.synchronize!
+    source = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "platform")
+    target = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "search")
+    expect(source.users.reload.where(user: jdoe)).to be_empty
+    expect(target.users.reload.where(user: jdoe).pluck(:user_id)).to contain_exactly(jdoe.id)
+    expect(source.group.reload.users).not_to include(jdoe)
+    expect(target.group.reload.users).to include(jdoe)
+    expect(source.users_count).to eq(source.users.size)
+    expect(target.users_count).to eq(target.users.size)
+    expect(member.reload.roles).to contain_exactly(reader)
+    expect(team_filter.reload).to be_present
+
+    expect { described_class.synchronize! }
+      .to not_change(LdapDepartments::Membership, :count)
+      .and not_change(GroupUser, :count)
   end
 
   it "revokes a department without changing teams, Reader, or team sync rows" do
