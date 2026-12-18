@@ -51,23 +51,16 @@ Codex는 CLI의 기본 모델을 사용합니다. 필요하면 `CODEX_MERGE_MODE
 Claude의 기본 모델은 `sonnet`이며 `CLAUDE_SYNC_MODEL`로 바꿉니다.
 모델 소견은 로컬 Git 디렉터리의 `upstream-sync/run.*/summary.md`에서 확인합니다.
 
-## 업스트림 워크플로 정리 제안
+## 포크의 GitHub Actions
 
-업스트림 워크플로 대부분은 `github.repository_owner == 'opf'` 조건으로 포크에서 건너뜁니다.
-조건 없이 포크에서 도는 것은 아래와 같습니다.
-파일을 지우면 업스트림 병합마다 충돌이 나므로, `gh workflow disable <file>`로 저장소 설정에서 끄는 것을 제안합니다.
-이 설정은 병합과 상관없이 유지됩니다.
+업스트림 검사를 통과한 릴리스라도 `inhouse`의 변경과 합친 결과는 별도로 검증합니다.
+`In-house spec bundle`, 마이그레이션, RuboCop/ESLint 등 린트, 변경 경로에 해당하는 프런트엔드·BlockNote·Hocuspocus 테스트는 유지합니다.
+업스트림 전체 Rails 테스트는 `opf`의 전용 러너를 사용하므로 사내 묶음으로 대체하며, 두 테스트 범위는 같지 않습니다.
 
-| 워크플로 | 포크에서의 상태 | 제안 |
-| --- | --- | --- |
-| `ai-involvement-check.yml`, `cla.yml`, `label-contribution.yml` | `pull_request_target`, 매번 startup_failure | 끄기 |
-| `dependency-review.yml` | Dependency graph가 꺼져 있어 실패 | 끄기, 또는 Settings에서 Dependency graph 켜기 |
-| `work-package-check.yml`, `danger.yml` | 업스트림 PR 규칙 검사 | 끄기 |
-| `hocuspocus-*.yml`, `blocknote-extensions-test.yml` | 해당 경로를 바꿀 때만 실행 | 유지 |
-| `rubocop-core.yml`, `erb-lint-core.yml`, `eslint-core.yml`, `typos-core.yml`, `yamllint-core.yml` | 린트, 정상 동작 | 유지 |
-| `migrate-without-optional-extensions.yml`, `test-frontend-unit.yml` | `dev`/`release/*` push에서만 실행 | 유지 |
-
-`test-core.yml`(전체 테스트)은 업스트림 전용 runs-on 러너를 쓰고 `opf` 조건으로 건너뛰므로, 포크에서는 `inhouse-specs.yml`이 대신합니다.
+- `ai-involvement-check.yml`, `cla.yml`, `label-contribution.yml`은 업스트림 기여 절차이고 이 공개 포크의 `pull_request_target` 정책에 맞지 않습니다. 파일을 지우거나 정책을 완화하지 않고 저장소의 Actions 설정에서 세 워크플로를 비활성화했습니다. 공식 업스트림 티켓을 검사하는 `work-package-check.yml`도 비활성화했습니다. `danger.yml`, 공식 릴리스·배포 작업은 기존 업스트림 전용 조건을 유지합니다.
+- GitHub `Dependency review`는 업스트림에만 남깁니다. `In-house dependency review`는 의존성 잠금 파일이 바뀐 `inhouse` PR에서 OSV로 기존과 변경 후를 비교합니다. 새 발견 또는 스캔 실패는 실패로 표시합니다. 수동 실행으로 기존 취약점을 포함한 전체 스캔을 할 수 있습니다.
+- 경로 필터가 있는 검사는 모든 PR에서 실행되지 않으므로 전역 필수 체크로 그대로 지정하지 않습니다. 필수 검증을 추가할 때는 변경 없는 PR에서도 결과를 내는 별도 체크를 사용합니다.
+- Dependabot 버전 업데이트는 기존대로 꺼 둡니다. 버전 업데이트와 보안 알림·보안 업데이트는 별개입니다. 이전 Dependabot 브랜치에서 발생한 보안 경고와 테스트 실패는 CI 잡을 끄는 것으로 해결되지 않습니다.
 
 ## XWiki 연동
 
