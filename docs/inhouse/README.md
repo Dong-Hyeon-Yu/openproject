@@ -9,7 +9,7 @@
 목록에 든 기능은 `EnterpriseToken.allows_to?`가 토큰 없이 `true`를 반환합니다.
 
 ```shell
-OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,internal_comments"
 ```
 
 - 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
@@ -21,6 +21,15 @@ OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,r
 - [간트 기준선 비교](features/baseline_comparison.md)는 간트 차트에서 현재 일정과 과거 일정을 비교합니다.
 - [팀 플래너](features/team_planner_view.md)는 담당자별 작업 일정을 한 달력에서 보고 조정할 수 있습니다.
 - [작업 패키지 공유](features/work_package_sharing.md)는 작업 패키지별로 보기, 댓글 또는 편집 권한을 줄 수 있습니다.
+
+### 작업 패키지 내부 코멘트
+
+1. 배포 환경의 기존 `OPENPROJECT_UNLOCKED__FEATURES` 값 끝에 `internal_comments`를 추가하고 OpenProject를 재시작합니다. 기존 항목은 유지합니다.
+2. 필요한 프로젝트에서만 **프로젝트 설정 → 작업 패키지 → 내부 코멘트**로 이동해 기능을 켭니다.
+3. 내부 사용자 역할에만 **내부 코멘트 보기**(`view_internal_comments`)를 부여합니다. 작성할 역할에는 **내부 코멘트 작성**(`add_internal_comments`)도 부여합니다. 외부 협업 역할에는 두 권한 모두 부여하지 않습니다.
+4. 작업 패키지의 **활동**에서 테스트 내부 코멘트를 남깁니다. 권한이 있는 계정에는 나타나고, 같은 작업 패키지를 볼 수 있지만 내부 권한이 없는 계정에는 나타나지 않는지 확인합니다.
+
+[OpenProject 내부 코멘트 안내](https://www.openproject.org/docs/user-guide/activity/#internal-comments-enterprise-add-on)
 
 ## 사내 패치를 지키는 spec 묶음
 
