@@ -60,5 +60,9 @@ module OpenProject::LdapDepartments
     include_module "LdapAuthSources::LdapDepartmentSynchronization", into: "LdapAuthSource"
     include_module "Groups::LdapDepartmentSynchronization", into: "Group"
     include_module "Users::LdapDepartmentMemberships", into: "User"
+
+    config.to_prepare do
+      ::OpenProject::LdapDepartments::Hooks::UserLoggedIn
+    end
   end
 end

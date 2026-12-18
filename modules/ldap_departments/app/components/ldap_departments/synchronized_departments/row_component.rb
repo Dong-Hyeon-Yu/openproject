@@ -38,7 +38,9 @@ module LdapDepartments
         end
       end
 
-      delegate :dn, to: :model
+      def dn
+        model.dn.presence || model.source_key
+      end
 
       def users
         model.users_count
