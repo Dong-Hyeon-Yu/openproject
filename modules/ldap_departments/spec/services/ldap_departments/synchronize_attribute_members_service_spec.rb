@@ -122,8 +122,7 @@ RSpec.describe LdapDepartments::SynchronizeAttributeMembersService do
     second_user = create(:user, login: "asmith", ldap_auth_source:)
     failing_sync = synchronize_department("Frontend")
     valid_sync = synchronize_department("Backend")
-    user_entries << user_entry("Frontend")
-    user_entries << user_entry("Backend", login: "asmith")
+    user_entries.push(user_entry("Frontend"), user_entry("Backend", login: "asmith"))
     original_new = Groups::UpdateService.method(:new)
     allow(Groups::UpdateService).to receive(:new) do |**args|
       update_service = original_new.call(**args)

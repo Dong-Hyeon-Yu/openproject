@@ -56,8 +56,15 @@ RSpec.describe LdapDepartments::SynchronizeMembersService, "department failure i
            synchronized_tree: tree, group: backend,
            dn: "ou=Backend,ou=IT,dc=example,dc=com")
   end
+  let(:search) { create(:department, lastname: "Search") }
+  let(:search_sync) do
+    create(:ldap_synchronized_department,
+           synchronized_tree: tree, group: search,
+           dn: "ou=Search,ou=IT,dc=example,dc=com")
+  end
   let(:jdoe) { create(:user, login: "jdoe", ldap_auth_source:) }
   let(:bsmith) { create(:user, login: "bsmith", ldap_auth_source:) }
+  let(:injected_failures) { {} }
   let(:user_entries) { [] }
 
   def user_entry(name, uid)
@@ -75,16 +82,17 @@ RSpec.describe LdapDepartments::SynchronizeMembersService, "department failure i
   end
 
   def fail_updates(failures)
+    injected_failures.merge!(failures)
     allow(Groups::UpdateService).to receive(:new).and_wrap_original do |original, **arguments|
       update = original.call(**arguments)
-      action, message = failures[arguments[:model].id]
+      action, message = injected_failures[arguments[:model].id]
       allow(update).to receive(:call).with(action).and_return(ServiceResult.failure(message:)) if action
       update
     end
   end
 
   def restore_updates
-    allow(Groups::UpdateService).to receive(:new).and_call_original
+    injected_failures.clear
   end
 
   before do
@@ -95,13 +103,9 @@ RSpec.describe LdapDepartments::SynchronizeMembersService, "department failure i
   end
 
   it "accumulates addition failures, commits later departments, and succeeds on exact retry" do
-    search = create(:department, lastname: "Search")
-    search_sync = create(:ldap_synchronized_department,
-                         synchronized_tree: tree, group: search,
-                         dn: "ou=Search,ou=IT,dc=example,dc=com")
+    search_sync
     msmit = create(:user, login: "msmit", ldap_auth_source:)
-    user_entries.replace([user_entry("Frontend", "jdoe"),
-                          user_entry("Backend", "bsmith"),
+    user_entries.replace([user_entry("Frontend", "jdoe"), user_entry("Backend", "bsmith"),
                           user_entry("Search", "msmit")])
     fail_updates(frontend.id => [{ add_user_ids: [jdoe.id] }, "frontend addition failure"],
                  backend.id => [{ add_user_ids: [bsmith.id] }, "backend addition failure"])
@@ -121,9 +125,9 @@ RSpec.describe LdapDepartments::SynchronizeMembersService, "department failure i
 
     restore_updates
     expect(synchronize).to be_success
-    expect(frontend.users).to contain_exactly(jdoe)
-    expect(backend.users).to contain_exactly(bsmith)
-    expect(search.users).to contain_exactly(msmit)
+    expect(frontend.reload.users).to contain_exactly(jdoe)
+    expect(backend.reload.users).to contain_exactly(bsmith)
+    expect(search.reload.users).to contain_exactly(msmit)
     expect([frontend_sync.reload.users_count, backend_sync.reload.users_count, search_sync.reload.users_count])
       .to eq([1, 1, 1])
   end
@@ -146,8 +150,8 @@ RSpec.describe LdapDepartments::SynchronizeMembersService, "department failure i
 
     restore_updates
     expect(synchronize).to be_success
-    expect(frontend.users).not_to include(jdoe)
-    expect(backend.users).not_to include(bsmith)
+    expect(frontend.reload.users).not_to include(jdoe)
+    expect(backend.reload.users).not_to include(bsmith)
     expect([frontend_sync.reload.users_count, backend_sync.reload.users_count]).to eq([0, 0])
   end
 end

@@ -136,6 +136,18 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
       .and not_change(GroupUser, :count)
   end
 
+  def fail_target_addition(target, user)
+    update_service = Groups::UpdateService.method(:new)
+    allow(Groups::UpdateService).to receive(:new) do |**arguments|
+      update = update_service.call(**arguments)
+      if arguments[:model].id == target.group_id
+        failure = ServiceResult.failure(message: "injected target addition failure")
+        allow(update).to receive(:call).with(add_user_ids: [user.id]).and_return(failure)
+      end
+      update
+    end
+  end
+
   def synchronization_snapshot(user, team_filter, member)
     {
       groups: Group.order(:id).pluck(:id, :lastname),
@@ -214,8 +226,7 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     jdoe = users_with_teams.first
     member = reader_membership(jdoe)
     team_filter = LdapGroups::SynchronizedFilter.find_by!(name: "teams")
-    untracked = create(:department, lastname: "Untracked")
-    untracked.group_users.create!(user: jdoe)
+    create(:department, lastname: "Untracked").tap { |group| group.group_users.create!(user: jdoe) }
 
     employee.with_connection do |connection|
       expect(connection.replace_attribute("uid=jdoe,ou=employees,dc=example,dc=com", :department,
@@ -224,15 +235,7 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     before = synchronization_snapshot(jdoe, team_filter, member)
     allow(Rails.logger).to receive(:error).and_call_original
     target = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "search")
-    update_service = Groups::UpdateService.method(:new)
-    allow(Groups::UpdateService).to receive(:new) do |**arguments|
-      update = update_service.call(**arguments)
-      if arguments[:model].id == target.group_id
-        failure = ServiceResult.failure(message: "injected target addition failure")
-        allow(update).to receive(:call).with(add_user_ids: [jdoe.id]).and_return(failure)
-      end
-      update
-    end
+    fail_target_addition(target, jdoe)
 
     2.times do
       expect { described_class.synchronize! }

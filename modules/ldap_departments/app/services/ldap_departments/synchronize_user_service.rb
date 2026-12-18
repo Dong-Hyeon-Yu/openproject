@@ -112,7 +112,6 @@ module LdapDepartments
         next unless sync.ldap_auth_source_id == ldap.id && sync.synchronized_tree.user_attribute?
 
         sync.remove_members!([user.id])
-        SynchronizedDepartment.reset_counters(sync.id, :users, touch: true)
       end
     end
 
@@ -121,7 +120,6 @@ module LdapDepartments
         next if Membership.exists?(synchronized_department: sync, user:)
 
         sync.add_members!([user.id])
-        SynchronizedDepartment.reset_counters(sync.id, :users, touch: true)
       end
     end
   end

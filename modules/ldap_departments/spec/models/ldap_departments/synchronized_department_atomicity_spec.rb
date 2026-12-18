@@ -68,6 +68,9 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
     update_service = instance_spy(Groups::UpdateService)
     allow(Groups::UpdateService).to receive(:new).and_return(update_service)
     allow(update_service).to receive(:call)
+      .with(remove_user_ids: [user.id])
+      .and_return(ServiceResult.success)
+    allow(update_service).to receive(:call)
       .with(add_user_ids: [user.id])
       .and_return(ServiceResult.failure(message: "transient addition failure"))
 
@@ -122,6 +125,32 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
   end
 
   it "atomically relocates every conflicting department state and retries after a transient failure" do
+    other_sync, stale_sync, team = prepare_conflicting_memberships
+    before = membership_state
+    removal_attempts = fail_second_relocation
+
+    expect { target_sync.add_members!([user]) }
+      .to raise_error(ActiveRecord::RecordNotSaved, /second relocation failure/)
+    expect(removal_attempts.size).to eq(2)
+    expect(membership_state).to eq(before)
+
+    allow(Groups::UpdateService).to receive(:new).and_call_original
+    target_sync.add_members!([user])
+
+    actual_group_ids = GroupUser.joins(:group)
+      .merge(Group.organizational_units)
+      .where(user:)
+      .pluck(:group_id)
+    expect(actual_group_ids).to contain_exactly(target_department.id)
+    expect(LdapDepartments::Membership.where(user:).pluck(:synchronized_department_id))
+      .to contain_exactly(target_sync.id)
+    expect([sync, other_sync, stale_sync].map { |department_sync| department_sync.reload.users_count })
+      .to eq([0, 0, 0])
+    expect(target_sync.reload.users_count).to eq(1)
+    expect(team.reload.users).to include(user)
+  end
+
+  def prepare_conflicting_memberships
     target_sync
     other_ldap = create(:ldap_auth_source, name: "Other connection")
     other_tree = create(:ldap_synchronized_tree,
@@ -144,14 +173,17 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
       described_class.reset_counters(department_sync.id, :users)
       department_sync.reload
     end
-    before = membership_state
-    removal_attempts = 0
+    [other_sync, stale_sync, team]
+  end
+
+  def fail_second_relocation
+    removal_attempts = []
     original_new = Groups::UpdateService.method(:new)
     allow(Groups::UpdateService).to receive(:new) do |**args|
       update_service = original_new.call(**args)
       if args[:model].organizational_unit? && args[:model].id != target_department.id
-        removal_attempts += 1
-        if removal_attempts == 2
+        removal_attempts << args[:model].id
+        if removal_attempts.size == 2
           allow(update_service).to receive(:call)
             .with(remove_user_ids: [user.id])
             .and_return(ServiceResult.failure(message: "second relocation failure"))
@@ -159,26 +191,7 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
       end
       update_service
     end
-
-    expect { target_sync.add_members!([user]) }
-      .to raise_error(ActiveRecord::RecordNotSaved, /second relocation failure/)
-    expect(removal_attempts).to eq(2)
-    expect(membership_state).to eq(before)
-
-    allow(Groups::UpdateService).to receive(:new).and_call_original
-    target_sync.add_members!([user])
-
-    actual_group_ids = GroupUser.joins(:group)
-      .merge(Group.organizational_units)
-      .where(user:)
-      .pluck(:group_id)
-    expect(actual_group_ids).to contain_exactly(target_department.id)
-    expect(LdapDepartments::Membership.where(user:).pluck(:synchronized_department_id))
-      .to contain_exactly(target_sync.id)
-    expect([sync, other_sync, stale_sync].map { |department_sync| department_sync.reload.users_count })
-      .to eq([0, 0, 0])
-    expect(target_sync.reload.users_count).to eq(1)
-    expect(team.reload.users).to include(user)
+    removal_attempts
   end
 
   def within_source_lock(&)

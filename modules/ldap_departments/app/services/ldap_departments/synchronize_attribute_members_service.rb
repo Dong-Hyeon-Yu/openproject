@@ -47,15 +47,5 @@ module LdapDepartments
     def user_search_attributes
       ldap.search_attributes | [tree.department_name_attribute]
     end
-
-    def relocate_from_other_departments(user_ids, keep_group_id)
-      Membership.where(user_id: user_ids).includes(:synchronized_department).find_each do |membership|
-        sync = membership.synchronized_department
-        next if sync.group_id == keep_group_id
-
-        sync.remove_members!([membership.user_id])
-        SynchronizedDepartment.reset_counters(sync.id, :users, touch: true)
-      end
-    end
   end
 end

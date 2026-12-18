@@ -34,7 +34,11 @@ module OpenProject::LdapDepartments
         user = context.fetch(:user)
         return unless user.ldap_auth_source
 
-        ::LdapDepartments::SynchronizeUserService.new(user).call
+        result = ::LdapDepartments::SynchronizeUserService.new(user).call
+        result.on_failure do
+          Rails.logger.warn "Login continues without LDAP department synchronization: #{result.message}"
+        end
+        result
       end
     end
   end
