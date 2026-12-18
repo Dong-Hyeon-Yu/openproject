@@ -40,7 +40,8 @@ RSpec.describe "Work package internal comments unlocked through configuration",
     create(:user, member_with_roles: { project => role })
   end
   shared_let(:internal_commenter) do
-    role = create(:project_role, permissions: %i[view_work_packages view_internal_comments add_internal_comments])
+    permissions = %i[view_work_packages add_work_package_comments view_internal_comments add_internal_comments]
+    role = create(:project_role, permissions:)
     create(:user, member_with_roles: { project => role })
   end
 
