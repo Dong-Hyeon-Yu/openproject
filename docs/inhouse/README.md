@@ -26,7 +26,7 @@ OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,r
 
 1. 배포 환경의 기존 `OPENPROJECT_UNLOCKED__FEATURES` 값 끝에 `internal_comments`를 추가하고 OpenProject를 재시작합니다. 기존 항목은 유지합니다.
 2. 필요한 프로젝트에서만 **프로젝트 설정 → 작업 패키지 → 내부 코멘트**로 이동해 기능을 켭니다.
-3. 내부 사용자 역할에만 **내부 코멘트 보기**(`view_internal_comments`)를 부여합니다. 작성할 역할에는 **내부 코멘트 작성**(`add_internal_comments`)도 부여합니다. 외부 협업 역할에는 두 권한 모두 부여하지 않습니다.
+3. 내부 사용자 역할에만 **내부 코멘트 보기**(`view_internal_comments`)를 부여합니다. 내부 코멘트를 작성할 역할에는 **작업 패키지 코멘트 추가**(`add_work_package_comments`)와 **내부 코멘트 작성**(`add_internal_comments`)도 부여합니다. 외부 협업 역할에는 두 권한 모두 부여하지 않습니다.
 4. 작업 패키지의 **활동**에서 테스트 내부 코멘트를 남깁니다. 권한이 있는 계정에는 나타나고, 같은 작업 패키지를 볼 수 있지만 내부 권한이 없는 계정에는 나타나지 않는지 확인합니다.
 
 [OpenProject 내부 코멘트 안내](https://www.openproject.org/docs/user-guide/activity/#internal-comments-enterprise-add-on)
