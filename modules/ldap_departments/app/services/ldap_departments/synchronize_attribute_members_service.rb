@@ -38,7 +38,10 @@ module LdapDepartments
     end
 
     def department_for(entry, department_by_key)
-      department_by_key[tree.attribute_key(LdapAuthSource.get_attr(entry, tree.department_name_attribute))]
+      key = tree.attribute_key(LdapAuthSource.get_attr(entry, tree.department_name_attribute))
+      return if key.blank?
+
+      department_by_key[key]
     end
 
     def user_search_attributes

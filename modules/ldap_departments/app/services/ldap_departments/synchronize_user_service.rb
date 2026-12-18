@@ -37,11 +37,11 @@ module LdapDepartments
     end
 
     def call
-      User.system.run_given do
-        OpenProject::Mutex.with_advisory_lock_transaction(ldap, SynchronizationService::ATTRIBUTE_LOCK_NAME) do
-          reconcile
-        end
+      unless EnterpriseToken.allows_to?(:ldap_groups)
+        return ServiceResult.failure(message: "[LDAP departments] Synchronization is not enabled.")
       end
+
+      synchronize_under_lock
     rescue StandardError => e
       message = "[LDAP departments] Failed to synchronize user '#{user.login}': #{e.class}: #{e.message}"
       Rails.logger.error(message)
@@ -49,6 +49,23 @@ module LdapDepartments
     end
 
     private
+
+    def synchronize_under_lock
+      result = User.system.run_given do
+        OpenProject::Mutex.with_advisory_lock_transaction(
+          ldap,
+          SynchronizationService::ATTRIBUTE_LOCK_NAME,
+          { timeout_seconds: 0 }
+        ) do
+          reconcile
+        end
+      end
+      return result if result
+
+      message = "[LDAP departments] Skipped user '#{user.login}': department synchronization is currently running"
+      Rails.logger.info(message)
+      ServiceResult.failure(message:)
+    end
 
     def reconcile
       desired = desired_departments

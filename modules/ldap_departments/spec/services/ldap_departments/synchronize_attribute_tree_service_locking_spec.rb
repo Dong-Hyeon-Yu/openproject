@@ -1,10 +1,38 @@
 # frozen_string_literal: true
 
+#-- copyright
+# OpenProject is an open source project management software.
+# Copyright (C) the OpenProject GmbH
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU General Public License version 3.
+#
+# OpenProject is a fork of ChiliProject, which is a fork of Redmine. The copyright follows:
+# Copyright (C) 2006-2013 Jean-Philippe Lang
+# Copyright (C) 2010-2013 the ChiliProject Team
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU General Public License
+# as published by the Free Software Foundation; either version 2
+# of the License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# See COPYRIGHT and LICENSE files for more details.
+#++
+
 require_relative "../../spec_helper"
 
 RSpec.describe LdapDepartments::SynchronizeAttributeTreeService,
                "with actual concurrent LDAP reconciliation",
-               use_transactional_fixtures: false do
+               use_transactional_fixtures: false,
+               with_ee: %i[ldap_groups] do
   include_context "with real database commits"
 
   let(:ldap) do
@@ -25,17 +53,15 @@ RSpec.describe LdapDepartments::SynchronizeAttributeTreeService,
   let(:tree_service) { described_class.new(tree) }
   let(:connection) { instance_double(Net::LDAP) }
 
-  it "does not block login during the full-tree synchronization and reconciles on the next run" do
+  it "returns on lock contention and retries user reconciliation after release" do
     full_tree_result, login_result, login_finished_during_lock = run_concurrent_reconciliation
     expect(full_tree_result).to be_success
     expect(login_result).to be_failure
     expect(login_result.message).to include("currently running")
     expect(login_finished_during_lock).to be(true)
-    expect(tree.synchronized_departments).to be_empty
+    expect(LdapDepartments::Membership.where(user:)).to be_empty
 
-    allow(tree_service).to receive(:department_values).and_return(["Fresh"])
-    allow(described_class).to receive(:new).with(tree).and_return(tree_service)
-    LdapDepartments::SynchronizationService.synchronize_tree(tree)
+    expect(LdapDepartments::SynchronizeUserService.new(user).call).to be_success
 
     sync = tree.synchronized_departments.find_by!(source_key: "fresh")
 

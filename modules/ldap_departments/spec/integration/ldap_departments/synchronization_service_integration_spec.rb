@@ -1,5 +1,32 @@
 # frozen_string_literal: true
 
+#-- copyright
+# OpenProject is an open source project management software.
+# Copyright (C) the OpenProject GmbH
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU General Public License version 3.
+#
+# OpenProject is a fork of ChiliProject, which is a fork of Redmine. The copyright follows:
+# Copyright (C) 2006-2013 Jean-Philippe Lang
+# Copyright (C) 2010-2013 the ChiliProject Team
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU General Public License
+# as published by the Free Software Foundation; either version 2
+# of the License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# See COPYRIGHT and LICENSE files for more details.
+#++
+
 require_relative "../../spec_helper"
 require "ladle"
 
@@ -92,6 +119,21 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
   def reader_membership(user)
     reader = Role.find_by(name: "Reader") || create(:project_role, name: "Reader", permissions: [:view_project])
     create(:member, principal: user, project: create(:project), roles: [reader])
+  end
+
+  def assert_completed_move(user, member, team_filter, source, target)
+    expect(source.users.reload.where(user:)).to be_empty
+    expect(target.users.reload.where(user:).pluck(:user_id)).to contain_exactly(user.id)
+    expect(source.group.reload.users).not_to include(user)
+    expect(target.group.reload.users).to include(user)
+    expect(source.users_count).to eq(source.users.size)
+    expect(target.users_count).to eq(target.users.size)
+    expect(member.reload.roles).to contain_exactly(reader)
+    expect(team_filter.reload).to be_present
+
+    expect { described_class.synchronize! }
+      .to not_change(LdapDepartments::Membership, :count)
+      .and not_change(GroupUser, :count)
   end
 
   def synchronization_snapshot(user, team_filter, member)
@@ -195,18 +237,7 @@ RSpec.describe LdapDepartments::SynchronizationService, "attribute department in
     described_class.synchronize!
     source = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "platform")
     target = LdapDepartments::SynchronizedDepartment.find_by!(source_key: "search")
-    expect(source.users.reload.where(user: jdoe)).to be_empty
-    expect(target.users.reload.where(user: jdoe).pluck(:user_id)).to contain_exactly(jdoe.id)
-    expect(source.group.reload.users).not_to include(jdoe)
-    expect(target.group.reload.users).to include(jdoe)
-    expect(source.users_count).to eq(source.users.size)
-    expect(target.users_count).to eq(target.users.size)
-    expect(member.reload.roles).to contain_exactly(reader)
-    expect(team_filter.reload).to be_present
-
-    expect { described_class.synchronize! }
-      .to not_change(LdapDepartments::Membership, :count)
-      .and not_change(GroupUser, :count)
+    assert_completed_move(jdoe, member, team_filter, source, target)
   end
 
   it "revokes a department without changing teams, Reader, or team sync rows" do

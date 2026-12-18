@@ -1,5 +1,32 @@
 # frozen_string_literal: true
 
+#-- copyright
+# OpenProject is an open source project management software.
+# Copyright (C) the OpenProject GmbH
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU General Public License version 3.
+#
+# OpenProject is a fork of ChiliProject, which is a fork of Redmine. The copyright follows:
+# Copyright (C) 2006-2013 Jean-Philippe Lang
+# Copyright (C) 2010-2013 the ChiliProject Team
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU General Public License
+# as published by the Free Software Foundation; either version 2
+# of the License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# See COPYRIGHT and LICENSE files for more details.
+#++
+
 require_relative "../../spec_helper"
 
 RSpec.describe LdapDepartments::SynchronizedDepartment,
@@ -49,6 +76,7 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
   it "retains tracking, group membership, and in-memory state after a failed removal" do
     sync.add_members!([user])
     before = membership_state
+    before_count = sync.users_count
     sync.users.load
     update_service = instance_spy(Groups::UpdateService)
     allow(Groups::UpdateService).to receive(:new).and_return(update_service)
@@ -60,7 +88,7 @@ RSpec.describe LdapDepartments::SynchronizedDepartment,
       .to raise_error(ActiveRecord::RecordNotSaved, /transient removal failure/)
 
     expect(membership_state).to eq(before)
-    expect(sync.users_count).to eq(1)
+    expect(sync.users_count).to eq(before_count)
     expect(sync.users.map(&:user_id)).to eq([user.id])
   end
 
