@@ -18,6 +18,67 @@ mkdir -p "$state"
 exec 9>"$state/lock"
 flock -n 9 || exit 0
 
+# Keep all checks for fork changes. An exact upstream blob can only introduce
+# inherited EOL whitespace; other violations still fail the global check.
+check_candidate_whitespace() {
+  local base="$1" release="$2" candidate="$3" path candidate_blob upstream_blob
+  local -a paths=()
+  if git diff --check "$base" "$candidate" >/dev/null; then
+    return 0
+  fi
+  git -c core.whitespace=blank-at-eof,space-before-tab,-blank-at-eol \
+    diff --check "$base" "$candidate" || return
+  git diff --no-renames --diff-filter=AMT --name-only -z "$base" "$candidate" > "$run/paths" || return
+  while IFS= read -r -d '' path; do
+    candidate_blob="$(git rev-parse --verify "$candidate:$path")" || return
+    upstream_blob="$(git rev-parse --verify "$release:$path" 2>/dev/null)" || upstream_blob=
+    if [[ "$candidate_blob" != "$upstream_blob" ]]; then
+      paths+=("$path")
+    fi
+  done < "$run/paths"
+  if ((${#paths[@]})); then
+    GIT_LITERAL_PATHSPECS=1 git diff --check "$base" "$candidate" -- "${paths[@]}"
+  fi
+}
+
+auto_merge_allowed() {
+  local base="$1" sha="$2" protection runs path scan=false frontend=false
+  if ! protection="$(gh api "repos/$repo/branches/inhouse/protection")" ||
+     ! jq -e '
+       .enforce_admins.enabled == true and .required_status_checks.strict == true and
+       any(.required_status_checks.checks[]?; .context == "In-house spec bundle" and .app_id == 15368)
+     ' <<< "$protection" >/dev/null; then
+    echo "Auto-merge withheld: strict inhouse protection with GitHub Actions CI and no admin bypass could not be verified."
+    return 1
+  fi
+  if ! runs="$(gh api "repos/$repo/actions/runs?event=pull_request&head_sha=$sha&per_page=100")"; then
+    echo "Auto-merge withheld: pull request workflows could not be verified."
+    return 1
+  fi
+  git diff --no-renames --name-only -z "$base" "$sha" > "$run/paths" || return
+  while IFS= read -r -d '' path; do
+    case "$path" in
+      Gemfile.lock|*/Gemfile.lock|package-lock.json|*/package-lock.json|npm-shrinkwrap.json|*/npm-shrinkwrap.json|yarn.lock|*/yarn.lock|pnpm-lock.yaml|*/pnpm-lock.yaml|osv-scanner.toml|*/osv-scanner.toml|.github/workflows/inhouse-dependency-review.yml)
+        scan=true ;;
+    esac
+    case "/$path" in
+      */frontend/*.ts|*/frontend/*.tsx|*/frontend/*.js|*/frontend/*.mjs|*/frontend/*.json|/COPYRIGHT_short|/.github/workflows/test-frontend-unit.yml)
+        frontend=true ;;
+    esac
+  done < "$run/paths"
+  if ! jq -e --arg sha "$sha" --argjson scan "$scan" --argjson frontend "$frontend" '
+    .workflow_runs as $runs |
+    def passed($name):
+      ($runs | map(select(.name == $name and .head_sha == $sha)) | first | .conclusion) == "success";
+    passed("RuboCop") and passed("Migrations without optional extensions") and
+    (($scan | not) or passed("In-house dependency review")) and
+    (($frontend | not) or passed("Frontend test suite"))
+  ' <<< "$runs" >/dev/null; then
+    echo "Auto-merge withheld: an applicable lint, migration, frontend, or dependency workflow has not succeeded."
+    return 1
+  fi
+}
+
 tag_merged_pr() {
   local tag="$1" number="$2" base="$3" candidate="$4" validated_tree="$5"
   local pr merged target
@@ -104,7 +165,7 @@ if [[ "${1:-}" == --dry-run ]]; then
   if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
     git diff --name-only --diff-filter=U
   else
-    git diff --check "$base" HEAD
+    check_candidate_whitespace "$base" "$release" HEAD
     echo "Dry run: prepared $tag on the current inhouse commit."
   fi
   exit 0
@@ -122,7 +183,7 @@ if ! upstream_candidate_clean "$base" "$release" HEAD; then
 fi
 test "$(git show -s --format=%P HEAD)" = "$base $release"
 test -z "$(git status --porcelain)"
-git diff --check "$base" HEAD
+check_candidate_whitespace "$base" "$release" HEAD
 sha="$(git rev-parse HEAD)"
 for role in review verify; do
   export GITHUB_OUTPUT="$state/$sha.$role"
@@ -156,6 +217,7 @@ if [[ -z "$number" ]]; then
 else
   gh pr edit "$number" -R "$repo" --body-file "$run/pr.md"
   if [[ "$review" == pass && "$verify" == pass && "$specs" == SUCCESS ]]; then
+    auto_merge_allowed "$base" "$sha" || exit 0
     pr="$(gh api "repos/$repo/pulls/$number")"
     if [[ "$(jq -r .draft <<< "$pr")" == true ]]; then
       gh pr ready "$number" -R "$repo"
