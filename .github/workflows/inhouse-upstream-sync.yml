@@ -1,0 +1,131 @@
+name: In-house upstream release sync
+
+on:
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Check the current stable release without writing to GitHub'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inhouse-upstream-release-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Dong-Hyeon-Yu/openproject' && github.ref == 'refs/heads/inhouse'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SYNC_STATE: ${{ runner.temp }}/inhouse-upstream-sync-state
+      CACHE_KEY: inhouse-upstream-sync-v1-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Determine execution mode
+        id: mode
+        shell: bash
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          APP_CLIENT_ID: ${{ vars.UPSTREAM_SYNC_APP_CLIENT_ID }}
+          HAS_APP_KEY: ${{ secrets.UPSTREAM_SYNC_APP_PRIVATE_KEY != '' }}
+          HAS_REVIEW_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$DRY_RUN" == true ]]; then
+            echo 'mode=dry-run' >> "$GITHUB_OUTPUT"
+          elif [[ -n "$APP_CLIENT_ID" && "$HAS_APP_KEY" == true && "$HAS_REVIEW_TOKEN" == true ]]; then
+            echo 'mode=sync' >> "$GITHUB_OUTPUT"
+          else
+            tag="$(gh api repos/opf/openproject/releases/latest --jq .tag_name)"
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "Latest stable release: $tag" >> "$GITHUB_STEP_SUMMARY"
+            echo 'PR, merge and tag writes are disabled until the GitHub App and review credentials are configured.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::warning::Release detection only: sync credentials not configured.'
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.mode.outputs.mode != ''
+        with:
+          persist-credentials: false
+          filter: blob:none
+
+      - name: Fetch full inhouse history
+        if: steps.mode.outputs.mode != ''
+        run: |
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --no-tags --unshallow origin refs/heads/inhouse
+          fi
+
+      - name: Check candidate without creating a PR
+        if: steps.mode.outputs.mode == 'dry-run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: script/inhouse/upstream_sync --dry-run
+
+      - name: Restore review decisions and tag recovery state
+        if: steps.mode.outputs.mode == 'sync'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.SYNC_STATE }}
+          key: ${{ env.CACHE_KEY }}
+          restore-keys: inhouse-upstream-sync-v1-
+
+      - name: Install pinned Claude CLI without lifecycle hooks
+        if: steps.mode.outputs.mode == 'sync'
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/upstream-cli" @anthropic-ai/claude-code-linux-x64@2.1.353
+          bin_dir="$RUNNER_TEMP/upstream-cli/node_modules/@anthropic-ai/claude-code-linux-x64"
+          "$bin_dir/claude" --version
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Generate repository-scoped GitHub App token
+        if: steps.mode.outputs.mode == 'sync'
+        id: sync_token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.UPSTREAM_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.UPSTREAM_SYNC_APP_PRIVATE_KEY }}
+          permission-administration: read
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - name: Prepare PR and verify the merge candidate
+        if: steps.mode.outputs.mode == 'sync'
+        id: prepare
+        env:
+          GH_TOKEN: ${{ steps.sync_token.outputs.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          UPSTREAM_SYNC_MODE: prepare
+        run: |
+          export UPSTREAM_SYNC_STATE="$SYNC_STATE" UPSTREAM_SYNC_PREPARED_OUTPUT="$GITHUB_OUTPUT"
+          script/inhouse/upstream_sync
+          if find "$SYNC_STATE" -maxdepth 1 -type f -print -quit | grep -q .; then
+            echo 'has_state=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Persist state before allowing a merge
+        if: steps.prepare.outputs.has_state == 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.SYNC_STATE }}
+          key: ${{ env.CACHE_KEY }}
+
+      - name: Merge and tag only after the recovery record is durable
+        if: steps.prepare.outputs.prepared == 'true'
+        env:
+          GH_TOKEN: ${{ steps.sync_token.outputs.token }}
+          UPSTREAM_SYNC_MODE: apply
+        run: |
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" -f key="$CACHE_KEY" |
+            jq -e --arg key "$CACHE_KEY" 'any(.actions_caches[]?; .key == $key and .ref == "refs/heads/inhouse" and .size_in_bytes > 0)' >/dev/null
+          export UPSTREAM_SYNC_STATE="$SYNC_STATE" UPSTREAM_SYNC_PREPARED_OUTPUT="$GITHUB_OUTPUT"
+          script/inhouse/upstream_sync
