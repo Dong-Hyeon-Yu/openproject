@@ -9,7 +9,7 @@
 목록에 든 기능은 `EnterpriseToken.allows_to?`가 토큰 없이 `true`를 반환합니다.
 
 ```shell
-OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,internal_comments"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,placeholder_users,customize_life_cycle,custom_actions,work_package_subject_generation,project_creation_wizard,custom_field_hierarchies,internal_comments"
 ```
 
 - 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
@@ -21,6 +21,13 @@ OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,r
 - [간트 기준선 비교](features/baseline_comparison.md)는 간트 차트에서 현재 일정과 과거 일정을 비교합니다.
 - [팀 플래너](features/team_planner_view.md)는 담당자별 작업 일정을 한 달력에서 보고 조정할 수 있습니다.
 - [작업 패키지 공유](features/work_package_sharing.md)는 작업 패키지별로 보기, 댓글 또는 편집 권한을 줄 수 있습니다.
+- [플레이스홀더 사용자](features/placeholder_users.md)는 계정 없는 인원에게 작업과 프로젝트 역할을 배정합니다.
+- [리소스 관리](features/resource_management.md)는 리소스 플래너에서 사람별 작업량을 계획하고 작업에 시간을 배정합니다.
+- [수명 주기 사용자 지정](features/customize_life_cycle.md)은 프로젝트 단계와 게이트를 직접 정의합니다.
+- [자동화](features/custom_actions.md)는 작업 패키지에 버튼을 추가해 상태·담당자 등 여러 값을 한 번에 바꿉니다. 기능 이름은 `custom_actions`입니다.
+- [작업 패키지 제목 자동 생성](features/work_package_subject_generation.md)은 유형별 패턴으로 작업 패키지 제목을 만듭니다. 자동화(`custom_actions`)와 함께 쓰는 별도 키입니다.
+- [프로젝트 시작 요청](features/project_creation_wizard.md)은 프로젝트 관리자가 단계별로 프로젝트 정보를 채워 제출하게 합니다.
+- [사용자 정의 필드 계층](features/custom_field_hierarchies.md)은 부서·분류처럼 트리 구조 값을 갖는 사용자 정의 필드를 만듭니다.
 
 ### 작업 패키지 내부 코멘트
 
@@ -43,40 +50,28 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 
 ## 업스트림 자동 병합
 
-`script/inhouse/upstream_sync`는 Codex와 GitHub CLI에 로그인된 호스트에서 실행합니다.
-호스트의 사용자 타이머가 6시간마다 `opf/openproject`의 공식 최신 안정 릴리스를 조회합니다.
-`script/inhouse/upstream_sync --dry-run`은 릴리스 조회와 로컬 Git 병합만 수행합니다.
+GitHub Actions의 `In-house upstream release sync`가 기본 브랜치 `inhouse`에서 매시 11분과 41분(UTC)에 실행됩니다. 별도 서버나 시스템 타이머는 필요 없습니다. `opf/openproject`의 공식 최신 안정 릴리스가 대상이며 새 메이저도 포함합니다. 같은 조회 간격에 여러 안정 릴리스가 게시되면 최신 릴리스만 대상으로 삼습니다.
 
-1. 릴리스가 `inhouse`에 포함되어 있으면 종료합니다. 새 릴리스를 `sync/<태그>-<기준 커밋>` 후보로 병합합니다.
-2. Codex가 텍스트 충돌을 해결합니다. 워크플로 파일, 바이너리, 삭제 충돌은 로그를 확인하고 수동 해결합니다.
-3. Claude가 코드 회귀를 검토하고 Codex가 spec 묶음의 테스트 범위를 검토합니다. 일시적 오류는 한 번 재시도합니다. 구독 한도나 인증 오류로 공급자를 쓸 수 없으면 다른 CLI를 사용합니다.
-4. GitHub에 초안 PR을 게시합니다. GitHub Actions에서 기존 in-house spec 검사가 성공하고 두 리뷰가 통과하면 다음 실행에서 PR을 리뷰 가능 상태로 바꿉니다. `inhouse`에 반영하려면 PR을 병합합니다.
+1. 새 릴리스를 `sync/<태그>-<기준 커밋>` 브랜치로 준비합니다. 충돌이 있으면 해결하거나 태그하지 않고 검토용 초안 PR을 엽니다.
+2. 충돌 없는 후보는 업스트림 태그와 완전히 같은 파일의 기존 줄 끝 공백만 예외로 처리합니다. 호스팅 러너는 Claude CLI로 코드 리뷰와 테스트 범위 리뷰를 각각 수행합니다. 두 결과가 모두 통과하지 않으면 자동 머지하지 않습니다.
+3. 다음 실행에서 두 리뷰, `In-house spec bundle`, RuboCop, 마이그레이션과 적용 대상 프런트엔드·OSV 검사가 통과해야 머지합니다. 머지 커밋의 부모와 Git 트리를 확인한 뒤 해당 버전 태그를 붙입니다.
 
-Codex는 호스트에 저장된 ChatGPT 구독 로그인을 사용합니다. `codex login status`로 인증 상태를 확인합니다.
-`gh`에 이 저장소의 브랜치와 워크플로 변경을 푸시하고 PR을 열 수 있는 계정으로 로그인합니다.
-Claude는 기존 로컬 CLI 로그인을 사용합니다.
+자동 머지를 활성화하기 전에 `inhouse` 클래식 브랜치 보호에서 GitHub Actions의 `In-house spec bundle`을 필수로 지정하고, 최신 기준 브랜치 검사와 관리자 우회 금지를 켭니다. 보호 설정을 확인할 수 없으면 PR만 남깁니다.
 
-Codex는 CLI의 기본 모델을 사용합니다. 필요하면 `CODEX_MERGE_MODEL`, `CODEX_REVIEW_MODEL`, `CODEX_VERIFY_MODEL`로 바꿉니다.
-Claude의 기본 모델은 `sonnet`이며 `CLAUDE_SYNC_MODEL`로 바꿉니다.
-모델 소견은 로컬 Git 디렉터리의 `upstream-sync/run.*/summary.md`에서 확인합니다.
+- 포크 한 곳에만 설치한 GitHub App의 Client ID를 Actions 변수 `UPSTREAM_SYNC_APP_CLIENT_ID`, 개인 키를 Actions 시크릿 `UPSTREAM_SYNC_APP_PRIVATE_KEY`로 설정합니다. 최소 저장소 권한: Administration·Actions·Checks 읽기, Contents·Pull requests·Workflows 읽기/쓰기. 앱에 브랜치 보호 우회 권한을 주지 않습니다.
+- 기존 `CLAUDE_CODE_OAUTH_TOKEN` 시크릿을 리뷰에 사용합니다. 자격 증명 중 하나라도 없으면 예약 실행은 최신 안정 버전만 표시하며 PR·머지·태그를 만들지 않습니다. 기본 `GITHUB_TOKEN`으로 PR을 만들면 후속 PR 검사가 수동 승인 상태가 될 수 있으므로 쓰기용으로 대체하지 않습니다.
+- Actions에서 기본값 `dry_run: true`로 실행하면 원격 브랜치·PR·태그에 쓰지 않고 후보를 점검합니다. 비밀이 설정된 뒤에만 `dry_run: false`로 직접 실행합니다. 자동 머지 전에 후보와 태그 복구 기록을 Actions 캐시에 저장하고, 실제 저장을 확인합니다. 캐시에 시크릿이나 모델 입력은 저장하지 않습니다.
 
-## 업스트림 워크플로 정리 제안
+## 포크의 GitHub Actions
 
-업스트림 워크플로 대부분은 `github.repository_owner == 'opf'` 조건으로 포크에서 건너뜁니다.
-조건 없이 포크에서 도는 것은 아래와 같습니다.
-파일을 지우면 업스트림 병합마다 충돌이 나므로, `gh workflow disable <file>`로 저장소 설정에서 끄는 것을 제안합니다.
-이 설정은 병합과 상관없이 유지됩니다.
+업스트림 검사를 통과한 릴리스라도 `inhouse`의 변경과 합친 결과는 별도로 검증합니다.
+`In-house spec bundle`, 마이그레이션, RuboCop/ESLint 등 린트, 변경 경로에 해당하는 프런트엔드·BlockNote·Hocuspocus 테스트는 유지합니다.
+업스트림 전체 Rails 테스트는 `opf`의 전용 러너를 사용하므로 사내 묶음으로 대체하며, 두 테스트 범위는 같지 않습니다.
 
-| 워크플로 | 포크에서의 상태 | 제안 |
-| --- | --- | --- |
-| `ai-involvement-check.yml`, `cla.yml`, `label-contribution.yml` | `pull_request_target`, 매번 startup_failure | 끄기 |
-| `dependency-review.yml` | Dependency graph가 꺼져 있어 실패 | 끄기, 또는 Settings에서 Dependency graph 켜기 |
-| `work-package-check.yml`, `danger.yml` | 업스트림 PR 규칙 검사 | 끄기 |
-| `hocuspocus-*.yml`, `blocknote-extensions-test.yml` | 해당 경로를 바꿀 때만 실행 | 유지 |
-| `rubocop-core.yml`, `erb-lint-core.yml`, `eslint-core.yml`, `typos-core.yml`, `yamllint-core.yml` | 린트, 정상 동작 | 유지 |
-| `migrate-without-optional-extensions.yml`, `test-frontend-unit.yml` | `dev`/`release/*` push에서만 실행 | 유지 |
-
-`test-core.yml`(전체 테스트)은 업스트림 전용 runs-on 러너를 쓰고 `opf` 조건으로 건너뛰므로, 포크에서는 `inhouse-specs.yml`이 대신합니다.
+- `ai-involvement-check.yml`, `cla.yml`, `label-contribution.yml`은 업스트림 기여 절차이고 이 공개 포크의 `pull_request_target` 정책에 맞지 않습니다. 파일을 지우거나 정책을 완화하지 않고 저장소의 Actions 설정에서 세 워크플로를 비활성화했습니다. 공식 업스트림 티켓을 검사하는 `work-package-check.yml`도 비활성화했습니다. `danger.yml`, 공식 릴리스·배포 작업은 기존 업스트림 전용 조건을 유지합니다.
+- GitHub `Dependency review`는 업스트림에만 남깁니다. `In-house dependency review`는 의존성 잠금 파일이 바뀐 `inhouse` PR에서 OSV로 기존과 변경 후를 비교합니다. 새 발견 또는 스캔 실패는 실패로 표시합니다. 수동 실행으로 기존 취약점을 포함한 전체 스캔을 할 수 있습니다.
+- 경로 필터가 있는 검사는 모든 PR에서 실행되지 않으므로 전역 필수 체크로 그대로 지정하지 않습니다. 필수 검증을 추가할 때는 변경 없는 PR에서도 결과를 내는 별도 체크를 사용합니다.
+- Dependabot 버전 업데이트는 기존대로 꺼 둡니다. 버전 업데이트와 보안 알림·보안 업데이트는 별개입니다. 이전 Dependabot 브랜치에서 발생한 보안 경고와 테스트 실패는 CI 잡을 끄는 것으로 해결되지 않습니다.
 
 ## XWiki 연동
 

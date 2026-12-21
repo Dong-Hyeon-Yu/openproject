@@ -37,6 +37,11 @@ module LdapDepartments
   class SynchronizedTree < ApplicationRecord
     belongs_to :ldap_auth_source
 
+    enum :source_type, {
+      organizational_unit: "organizational_unit",
+      user_attribute: "user_attribute"
+    }, default: :organizational_unit
+
     has_many :synchronized_departments,
              class_name: "::LdapDepartments::SynchronizedDepartment",
              inverse_of: :synchronized_tree,
@@ -46,6 +51,8 @@ module LdapDepartments
     validates :base_dn, presence: true
     validates :ou_name_attribute, presence: true
     validates :ldap_auth_source, presence: true
+    validates :department_name_attribute, :name_prefix, presence: true, if: :user_attribute?
+    validates :department_name_attribute, :name_prefix, absence: true, if: :organizational_unit?
     validate :validate_structure_filter_syntax
     validate :validate_user_filter_syntax
     validate :validate_base_dn
@@ -65,6 +72,14 @@ module LdapDepartments
       else
         Net::LDAP::Filter.eq("objectClass", "person")
       end
+    end
+
+    def attribute_key(value)
+      value.to_s.strip.downcase.presence
+    end
+
+    def attribute_name(value)
+      "#{name_prefix}#{value.to_s.strip}" if attribute_key(value)
     end
 
     def guid_lookup?

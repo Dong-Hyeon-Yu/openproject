@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source_dir="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME" "$tmp/bin"
+export PATH="$tmp/bin:$PATH" TEST_ROOT="$tmp"
+git config --global user.name Test
+git config --global user.email test@example.invalid
+git init -q -b inhouse "$tmp/work"
+git init -q --bare "$tmp/fork"
+git init -q --bare "$tmp/upstream"
+git config --global url."file://$tmp/fork".insteadOf https://github.com/Dong-Hyeon-Yu/openproject.git
+git config --global url."file://$tmp/upstream".insteadOf https://github.com/opf/openproject.git
+cd "$tmp/work"
+mkdir -p script/inhouse
+cp "$source_dir"/{upstream_sync,upstream_sync_impl,upstream_eligibility,upstream_merge} script/inhouse/
+cat > script/inhouse/upstream_agent.py <<'PY'
+import os
+from pathlib import Path
+Path(os.environ["GITHUB_OUTPUT"]).write_text("status=pass\n")
+PY
+echo initial > same
+git add .
+git commit -qm initial
+root="$(git rev-parse HEAD)"
+echo inhouse > same
+git commit -qam inhouse
+git push -q "$tmp/fork" inhouse
+git checkout -q --detach "$root"
+printf 'upstream  \n' > new
+printf '{}\n' > package-lock.json
+mkdir frontend
+printf 'export {};\n' > frontend/new.ts
+git add new package-lock.json frontend/new.ts
+git commit -qm release
+git tag v19.0.0
+git push -q "$tmp/upstream" v19.0.0
+git checkout -q inhouse
+cat > "$tmp/bin/gh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+rt="$TEST_ROOT"
+repo=Dong-Hyeon-Yu/openproject
+if [[ "$*" == 'api repos/opf/openproject/releases/latest --jq .tag_name' ]]; then
+  cat "$rt/latest"
+elif [[ "$1 $2" == 'api repos/Dong-Hyeon-Yu/openproject/branches/inhouse/protection' ]]; then
+  cat "$rt/protection"
+elif [[ "$1" == api && "$2" == repos/Dong-Hyeon-Yu/openproject/actions/runs?* ]]; then
+  query="${2#*head_sha=}"
+  sha="${query%%&*}"
+  jq -n --arg sha "$sha" --arg rubocop "$(cat "$rt/lint")" --arg osv "$(cat "$rt/osv")" --arg migration "$(cat "$rt/migration")" --arg frontend "$(cat "$rt/frontend")"     '{workflow_runs:[{name:"RuboCop",conclusion:$rubocop},{name:"Migrations without optional extensions",conclusion:$migration},{name:"In-house dependency review",conclusion:$osv},{name:"Frontend test suite",conclusion:$frontend}] | map(. + {head_sha:$sha})}'
+elif [[ "$1 $2" == 'pr list' ]]; then
+  if [[ ! -f "$rt/branch" ]]; then echo '[]'; else echo '[{"number":7,"state":"OPEN"}]'; fi
+elif [[ "$1 $2" == 'pr create' ]]; then
+  shift 2
+  while (($#)); do
+    if [[ "$1" == --head ]]; then printf '%s\n' "$2" > "$rt/branch"; break; fi
+    shift
+  done
+  touch "$rt/draft"
+elif [[ "$1 $2" == 'pr view' ]]; then
+  branch="$(cat "$rt/branch")"
+  sha="$(git --git-dir="$rt/fork" rev-parse "refs/heads/$branch")"
+  jq -n --arg sha "$sha" --arg result "$(cat "$rt/ci")" '{headRefOid:$sha,statusCheckRollup:[{name:"In-house spec bundle",workflowName:"In-house spec bundle",conclusion:$result}]}'
+elif [[ "$1 $2" == 'pr edit' ]]; then
+  :
+elif [[ "$1 $2" == 'pr ready' ]]; then
+  rm -f "$rt/draft"
+elif [[ "$1 $2" == 'pr merge' ]]; then
+  branch="$(cat "$rt/branch")"
+  git fetch -q "$rt/fork" "refs/heads/$branch"
+  head="$(git rev-parse FETCH_HEAD)"
+  [[ "${*: -1}" == "$head" ]]
+  if [[ -f "$rt/advance-before-merge" ]]; then
+    git switch -q --detach "$(git --git-dir="$rt/fork" rev-parse refs/heads/inhouse)"
+    git commit -q --allow-empty -m "Concurrent inhouse update"
+    git push -q "$rt/fork" HEAD:inhouse
+    # Model GitHub's strict protection: reject the stale candidate.
+    git merge-base --is-ancestor HEAD "$head" || exit 1
+  fi
+  git switch -q --detach "$(git --git-dir="$rt/fork" rev-parse refs/heads/inhouse)"
+  git merge -q --no-ff --no-edit "$head"
+  git push -q "$rt/fork" HEAD:inhouse
+  git rev-parse HEAD > "$rt/merged"
+  if [[ -f "$rt/interrupt" ]]; then exit 1; fi
+elif [[ "$1 $2" == 'api repos/Dong-Hyeon-Yu/openproject/pulls/7' ]]; then
+  branch="$(cat "$rt/branch" 2>/dev/null || cat "$rt/old-branch")"
+  base="$(git --git-dir="$rt/fork" rev-parse refs/heads/inhouse)"
+  head="$(git --git-dir="$rt/fork" rev-parse "refs/heads/$branch")"
+  draft=false; merged=false; state=open; merge_sha=
+  if [[ -f "$rt/draft" ]]; then draft=true; fi
+  if [[ -f "$rt/merged" ]]; then merged=true; state=closed; merge_sha="$(cat "$rt/merged")"; fi
+  jq -n --arg repo "$repo" --arg base "$base" --arg head "$head" --arg branch "$branch" \
+    --arg merge_sha "$merge_sha" --arg state "$state" --argjson draft "$draft" --argjson merged "$merged" \
+    '{state:$state,draft:$draft,merged:$merged,merge_commit_sha:$merge_sha,mergeable:true,base:{ref:"inhouse",sha:$base},head:{ref:$branch,sha:$head,repo:{full_name:$repo}}}'
+else
+  printf 'unexpected gh: %s\n' "$*" >&2
+  exit 1
+fi
+SH
+chmod +x "$tmp/bin/gh"
+printf 'v19.0.0\n' > "$tmp/latest"
+printf 'FAILURE\n' > "$tmp/ci"
+printf 'failure\n' > "$tmp/lint"
+printf 'success\n' > "$tmp/osv"
+printf 'success\n' > "$tmp/migration"
+printf 'failure\n' > "$tmp/frontend"
+printf '{}\n' > "$tmp/protection"
+printf '%s\n' '{"enforce_admins":{"enabled":true},"required_status_checks":{"strict":true,"checks":[{"context":"In-house spec bundle","app_id":15368}]}}' > "$tmp/strict"
+bash script/inhouse/upstream_sync --dry-run
+test ! -f "$tmp/branch"
+bash script/inhouse/upstream_sync
+bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+printf 'SUCCESS\n' > "$tmp/ci"
+bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+cp "$tmp/strict" "$tmp/protection"
+bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+printf 'success\n' > "$tmp/lint"
+printf 'failure\n' > "$tmp/migration"
+bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+printf 'success\n' > "$tmp/migration"
+printf 'null\n' > "$tmp/osv"
+bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+printf 'success\n' > "$tmp/osv"
+bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+printf 'success\n' > "$tmp/frontend"
+base_before="$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
+touch "$tmp/advance-before-merge"
+if bash script/inhouse/upstream_sync; then exit 1; fi
+test ! -f "$tmp/merged"
+! git --git-dir="$tmp/fork" show-ref --verify --quiet refs/tags/v19.0.0
+rm -f "$tmp/advance-before-merge"
+mv "$tmp/branch" "$tmp/old-branch"
+bash script/inhouse/upstream_sync
+test "$(cat "$tmp/branch")" != "$(cat "$tmp/old-branch")"
+test "$base_before" != "$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
+export UPSTREAM_SYNC_STATE="$tmp/hosted-state"
+export UPSTREAM_SYNC_PREPARED_OUTPUT="$tmp/hosted-output"
+: > "$UPSTREAM_SYNC_PREPARED_OUTPUT"
+# Applying without a previously prepared state must not merge.
+UPSTREAM_SYNC_MODE=apply bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+UPSTREAM_SYNC_MODE=prepare bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+grep -qx prepared=true "$UPSTREAM_SYNC_PREPARED_OUTPUT"
+test -f "$UPSTREAM_SYNC_STATE/pending-tag-v19.0.0"
+touch "$tmp/interrupt"
+if UPSTREAM_SYNC_MODE=apply bash script/inhouse/upstream_sync; then exit 1; fi
+test -f "$tmp/merged"
+if git --git-dir="$tmp/fork" show-ref --verify --quiet refs/tags/v19.0.0; then exit 1; fi
+bash script/inhouse/upstream_sync
+test "$(git --git-dir="$tmp/fork" rev-parse refs/tags/v19.0.0)" = "$(cat "$tmp/merged")"
+unset UPSTREAM_SYNC_STATE UPSTREAM_SYNC_PREPARED_OUTPUT
+bash script/inhouse/upstream_sync
+git checkout -q --detach "$root"
+echo conflict > same
+git commit -qam conflict
+git tag v20.0.0
+git push -q "$tmp/upstream" v20.0.0
+git checkout -q inhouse
+rm -f "$tmp/branch" "$tmp/draft" "$tmp/merged" "$tmp/interrupt"
+printf 'v20.0.0\n' > "$tmp/latest"
+bash script/inhouse/upstream_sync
+bash script/inhouse/upstream_sync
+test -f "$tmp/draft"
+test ! -f "$tmp/merged"
+if git --git-dir="$tmp/fork" show-ref --verify --quiet refs/tags/v20.0.0; then exit 1; fi
+echo 'PASS: inherited whitespace, strict protection, required CI, concurrent base, merge/tag retry, conflict draft'
