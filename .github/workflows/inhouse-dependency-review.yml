@@ -1,0 +1,40 @@
+name: In-house dependency review
+
+on:
+  pull_request:
+    branches: [inhouse]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '**/Gemfile.lock'
+      - '**/package-lock.json'
+      - '**/npm-shrinkwrap.json'
+      - '**/yarn.lock'
+      - '**/pnpm-lock.yaml'
+      - '**/osv-scanner.toml'
+      - '.github/workflows/inhouse-dependency-review.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  # Declared by the called workflows; SARIF upload is disabled below.
+  security-events: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  scan-pr:
+    if: github.repository == 'Dong-Hyeon-Yu/openproject' && github.event_name == 'pull_request'
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+    with:
+      upload-sarif: false
+      fail-on-vuln: true
+
+  scan-baseline:
+    if: github.repository == 'Dong-Hyeon-Yu/openproject' && github.event_name == 'workflow_dispatch'
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+    with:
+      upload-sarif: false
+      fail-on-vuln: true

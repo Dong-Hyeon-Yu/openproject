@@ -31,6 +31,8 @@ permissions:
 
 jobs:
   dependency-review:
+    # The in-house fork uses inhouse-dependency-review.yml instead of GitHub Dependency Graph.
+    if: github.repository == 'opf/openproject'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
