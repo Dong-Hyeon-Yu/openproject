@@ -6,6 +6,12 @@ services:
     # use these ports to be able to access the stack under http://localhost:3000
     ports:
       - "${PORT:-3000}:3000"
+    environment:
+      OPENPROJECT_UNLOCKED__FEATURES: "placeholder_users"
+
+  worker:
+    environment:
+      OPENPROJECT_UNLOCKED__FEATURES: "placeholder_users"
 
   frontend:
     # use these ports to be able to access the stack under http://localhost:4200
