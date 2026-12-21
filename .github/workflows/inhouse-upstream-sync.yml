@@ -23,7 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      SYNC_STATE: ${{ runner.temp }}/inhouse-upstream-sync-state
       CACHE_KEY: inhouse-upstream-sync-v1-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Determine execution mode
@@ -72,7 +71,7 @@ jobs:
         if: steps.mode.outputs.mode == 'sync'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ env.SYNC_STATE }}
+          path: ${{ runner.temp }}/inhouse-upstream-sync-state
           key: ${{ env.CACHE_KEY }}
           restore-keys: inhouse-upstream-sync-v1-
 
@@ -106,9 +105,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           UPSTREAM_SYNC_MODE: prepare
         run: |
-          export UPSTREAM_SYNC_STATE="$SYNC_STATE" UPSTREAM_SYNC_PREPARED_OUTPUT="$GITHUB_OUTPUT"
+          export UPSTREAM_SYNC_STATE="$RUNNER_TEMP/inhouse-upstream-sync-state" UPSTREAM_SYNC_PREPARED_OUTPUT="$GITHUB_OUTPUT"
           script/inhouse/upstream_sync
-          if find "$SYNC_STATE" -maxdepth 1 -type f -print -quit | grep -q .; then
+          if find "$UPSTREAM_SYNC_STATE" -maxdepth 1 -type f -print -quit | grep -q .; then
             echo 'has_state=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -116,7 +115,7 @@ jobs:
         if: steps.prepare.outputs.has_state == 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ env.SYNC_STATE }}
+          path: ${{ runner.temp }}/inhouse-upstream-sync-state
           key: ${{ env.CACHE_KEY }}
 
       - name: Merge and tag only after the recovery record is durable
@@ -127,5 +126,5 @@ jobs:
         run: |
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" -f key="$CACHE_KEY" |
             jq -e --arg key "$CACHE_KEY" 'any(.actions_caches[]?; .key == $key and .ref == "refs/heads/inhouse" and .size_in_bytes > 0)' >/dev/null
-          export UPSTREAM_SYNC_STATE="$SYNC_STATE" UPSTREAM_SYNC_PREPARED_OUTPUT="$GITHUB_OUTPUT"
+          export UPSTREAM_SYNC_STATE="$RUNNER_TEMP/inhouse-upstream-sync-state" UPSTREAM_SYNC_PREPARED_OUTPUT="$GITHUB_OUTPUT"
           script/inhouse/upstream_sync
