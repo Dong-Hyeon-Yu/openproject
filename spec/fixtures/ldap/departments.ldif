@@ -1,0 +1,165 @@
+version: 1
+
+dn: cn=microsoft,ou=schema
+objectclass: metaSchema
+objectclass: top
+cn: microsoft
+
+dn: ou=attributetypes,cn=microsoft,ou=schema
+objectclass: organizationalUnit
+objectclass: top
+ou: attributetypes
+
+dn: m-oid=1.2.840.113556.1.4.222,ou=attributetypes,cn=microsoft,ou=schema
+objectclass: metaAttributeType
+objectclass: metaTop
+objectclass: top
+m-oid: 1.2.840.113556.1.4.222
+m-name: memberOf
+m-equality: caseIgnoreMatch
+m-syntax: 1.3.6.1.4.1.1466.115.121.1.15
+m-singleValue: FALSE
+
+dn: m-oid=1.2.840.113556.1.4.223,ou=attributetypes,cn=microsoft,ou=schema
+objectclass: metaAttributeType
+objectclass: metaTop
+objectclass: top
+m-oid: 1.2.840.113556.1.4.223
+m-name: department
+m-equality: caseIgnoreMatch
+m-syntax: 1.3.6.1.4.1.1466.115.121.1.15
+m-singleValue: TRUE
+
+dn: ou=objectclasses,cn=microsoft,ou=schema
+objectclass: organizationalUnit
+objectclass: top
+ou: objectClasses
+
+dn: m-oid=1.2.840.113556.1.5.7,ou=objectclasses,cn=microsoft,ou=schema
+objectclass: metaObjectClass
+objectclass: metaTop
+objectclass: top
+m-oid: 1.2.840.113556.1.5.7
+m-name: simulatedMicrosoftSecurityPrincipal
+m-supObjectClass: top
+m-typeObjectClass: AUXILIARY
+m-must: uid
+m-may: memberOf
+m-may: department
+
+dn: ou=employees,dc=example,dc=com
+objectClass: organizationalUnit
+objectClass: top
+ou: employees
+
+dn: ou=partners,dc=example,dc=com
+objectClass: organizationalUnit
+objectClass: top
+ou: partners
+
+dn: ou=teams,dc=example,dc=com
+objectClass: organizationalUnit
+objectClass: top
+ou: teams
+
+dn: uid=jdoe,ou=employees,dc=example,dc=com
+objectClass: inetOrgPerson
+objectClass: simulatedMicrosoftSecurityPrincipal
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+cn: John Doe
+sn: Doe
+givenName: John
+uid: jdoe
+mail: jdoe@example.com
+userPassword: secret
+department: Platform
+memberOf: cn=shared,ou=teams,dc=example,dc=com
+
+dn: uid=bsmith,ou=employees,dc=example,dc=com
+objectClass: inetOrgPerson
+objectClass: simulatedMicrosoftSecurityPrincipal
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+cn: Barbara Smith
+sn: Smith
+givenName: Barbara
+uid: bsmith
+mail: bsmith@example.com
+userPassword: secret
+department: Search
+memberOf: cn=shared,ou=teams,dc=example,dc=com
+
+dn: uid=hwest,ou=employees,dc=example,dc=com
+objectClass: inetOrgPerson
+objectClass: simulatedMicrosoftSecurityPrincipal
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+cn: Hank West
+sn: West
+givenName: Hank
+uid: hwest
+mail: hwest@example.com
+userPassword: secret
+department: platform
+memberOf: cn=other,ou=teams,dc=example,dc=com
+
+dn: uid=kchoi,ou=employees,dc=example,dc=com
+objectClass: inetOrgPerson
+objectClass: simulatedMicrosoftSecurityPrincipal
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+cn: Korean User
+sn: User
+givenName: Korean
+uid: kchoi
+mail: kchoi@example.com
+userPassword: secret
+department:: 7Jew6rWs6rCc67Cc
+
+dn: uid=bblank,ou=employees,dc=example,dc=com
+objectClass: inetOrgPerson
+objectClass: simulatedMicrosoftSecurityPrincipal
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+cn: Blank Department
+sn: Department
+givenName: Blank
+uid: bblank
+mail: bblank@example.com
+userPassword: secret
+
+dn: uid=psmith,ou=partners,dc=example,dc=com
+objectClass: inetOrgPerson
+objectClass: simulatedMicrosoftSecurityPrincipal
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+cn: Partner Smith
+sn: Smith
+givenName: Partner
+uid: psmith
+mail: psmith@example.com
+userPassword: secret
+department: Platform
+memberOf: cn=shared,ou=teams,dc=example,dc=com
+
+dn: cn=shared,ou=teams,dc=example,dc=com
+objectClass: groupOfNames
+objectClass: top
+cn: shared
+description: Shared Team
+member: uid=jdoe,ou=employees,dc=example,dc=com
+member: uid=psmith,ou=partners,dc=example,dc=com
+
+dn: cn=other,ou=teams,dc=example,dc=com
+objectClass: groupOfNames
+objectClass: top
+cn: other
+description: Other Team
+member: uid=hwest,ou=employees,dc=example,dc=com

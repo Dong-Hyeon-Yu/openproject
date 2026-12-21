@@ -33,28 +33,26 @@ module EnvData
       host port security tls_verify tls_certificate sync_users
       filter basedn binduser bindpassword
       login_mapping firstname_mapping lastname_mapping mail_mapping admin_mapping
-      groupfilter
+      groupfilter department
     ].freeze
 
     KNOWN_FILTER_KEYS = %w[base filter sync_users group_attribute].freeze
+    KNOWN_DEPARTMENT_KEYS = %w[name base filter attribute name_prefix sync_users].freeze
+    DEPARTMENT_SEED_KEY = "department"
 
     def seed_data!
       print_status "    ↳ Creating LDAP connection" do
         existing = LdapAuthSource.where(name: Setting.seed_ldap.keys).index_by(&:name)
 
         Setting.seed_ldap.each do |name, options|
-          validate_options!(name, options)
-
           ldap = existing.fetch(name) { LdapAuthSource.new(name:) }
-
-          print_ldap_status(ldap)
-          upsert_settings(ldap, options)
-          update_filters(ldap, options["groupfilter"])
+          upsert_ldap(ldap, name, options)
         end
       end
 
       print_status "    ↳ Synchronizing LDAP connections" do
         LdapGroups::SynchronizationJob.perform_now
+        synchronize_departments
       end
     end
 
@@ -69,12 +67,18 @@ module EnvData
                           scope: "LDAP connection '#{name}'")
 
       filters = options["groupfilter"]
-      return if filters.blank?
-
-      filters.each do |filter_name, filter_options|
-        check_unknown_keys!(filter_options, KNOWN_FILTER_KEYS,
-                            scope: "LDAP group filter '#{filter_name}' (connection '#{name}')")
+      if filters.present?
+        filters.each do |filter_name, filter_options|
+          check_unknown_keys!(filter_options, KNOWN_FILTER_KEYS,
+                              scope: "LDAP group filter '#{filter_name}' (connection '#{name}')")
+        end
       end
+
+      department = options["department"]
+      return if department.blank?
+
+      check_unknown_keys!(department, KNOWN_DEPARTMENT_KEYS,
+                          scope: "LDAP department synchronization (connection '#{name}')")
     end
 
     def check_unknown_keys!(options, known_keys, scope:)
@@ -90,6 +94,14 @@ module EnvData
 
     def env_form(key)
       key.gsub("_", "__").upcase
+    end
+
+    def upsert_ldap(ldap, name, options)
+      validate_options!(name, options)
+      print_ldap_status(ldap)
+      upsert_settings(ldap, options)
+      update_filters(ldap, options["groupfilter"])
+      update_department(ldap, options["department"])
     end
 
     # rubocop:disable-next Metrics/AbcSize
@@ -114,6 +126,36 @@ module EnvData
       ldap.attr_admin = options["admin_mapping"].presence
 
       ldap.save!
+    end
+
+    def update_department(ldap, options)
+      trees = ::LdapDepartments::SynchronizedTree.where(
+        ldap_auth_source: ldap,
+        seed_key: DEPARTMENT_SEED_KEY
+      )
+      return trees.destroy_all if options.blank?
+
+      tree = trees.first_or_initialize
+      tree.name = options.fetch("name", DEPARTMENT_SEED_KEY)
+      print_ldap_status(tree)
+      tree.attributes = seeded_department_attributes(ldap, options)
+      tree.save!
+    end
+
+    def seeded_department_attributes(ldap, options)
+      {
+        source_type: :user_attribute,
+        base_dn: options["base"].presence || ldap.base_dn,
+        user_filter_string: options["filter"].presence,
+        department_name_attribute: options["attribute"],
+        name_prefix: options["name_prefix"],
+        sync_users: ActiveRecord::Type::Boolean.new.deserialize(options.fetch("sync_users", false))
+      }
+    end
+
+    def synchronize_departments
+      configured = Setting.seed_ldap.values.any? { |options| options["department"].present? }
+      LdapDepartments::SynchronizationJob.perform_now if configured
     end
 
     def update_filters(ldap, filters)

@@ -116,19 +116,36 @@ module LdapDepartments
       ldap.with_connection do |connection|
         connection.search(base: tree.base_dn,
                           filter: tree.parsed_user_filter,
-                          attributes: ldap.search_attributes,
+                          attributes: user_search_attributes,
                           &)
       end
     end
 
-    # Two passes: remove everything no longer desired first, so a user moving between departments of
-    # the same tree is freed before being added to the new one.
+    def user_search_attributes
+      ldap.search_attributes
+    end
+
+    # Each organizational-unit department commits independently. Attribute callers wrap this loop in
+    # their own outer transaction, so the final raise restores their whole-tree atomicity.
     def apply(departments, desired)
+      failures = []
       departments.each do |department|
-        remove_outdated(department, desired[department.id])
-        add_new(department, desired[department.id])
-        SynchronizedDepartment.reset_counters(department.id, :users, touch: true)
+        SynchronizedDepartment.transaction(requires_new: true) do
+          remove_outdated(department, desired[department.id])
+          add_new(department, desired[department.id])
+          SynchronizedDepartment.reset_counters(department.id, :users, touch: true)
+        end
+      rescue ActiveRecord::RecordNotSaved => e
+        failures << log_department_failure(department, e)
       end
+
+      raise ActiveRecord::RecordNotSaved, failures.join("; ") if failures.any?
+    end
+
+    def log_department_failure(department, error)
+      message = "Failed to update department '#{department.group.name}': #{error.message}"
+      Rails.logger.error("[LDAP departments] #{message}")
+      message
     end
 
     def remove_outdated(department, desired_ids)
@@ -141,43 +158,11 @@ module LdapDepartments
       to_add = desired_ids - current_member_ids(department)
       return if to_add.empty?
 
-      relocate_from_other_departments(to_add.to_a, department.group_id)
       department.add_members!(to_add.to_a)
     end
 
     def current_member_ids(department)
       Membership.where(synchronized_department_id: department.id).pluck(:user_id).to_set
-    end
-
-    # LDAP places each user in exactly one OU, so remove them from any other department first.
-    def relocate_from_other_departments(user_ids, keep_group_id)
-      GroupUser
-        .joins(:group)
-        .merge(Group.organizational_units)
-        .where(user_id: user_ids)
-        .where.not(group_id: keep_group_id)
-        .pluck(:group_id, :user_id)
-        .group_by(&:first)
-        .each { |group_id, rows| remove_from_group(group_id, rows.map(&:last)) }
-    end
-
-    def remove_from_group(group_id, user_ids)
-      group = Group.find_by(id: group_id)
-      return unless group
-
-      call = Groups::UpdateService
-        .new(user: User.system, model: group, contract_class: Groups::SyncUpdateContract)
-        .call(remove_user_ids: user_ids)
-      Rails.logger.error("[LDAP departments] Failed to relocate users from #{group.name}: #{call.message}") unless call.success?
-
-      drop_memberships_for_group(group_id, user_ids)
-    end
-
-    def drop_memberships_for_group(group_id, user_ids)
-      SynchronizedDepartment.where(group_id:).find_each do |sync|
-        sync.users.where(user_id: user_ids).delete_all
-        SynchronizedDepartment.reset_counters(sync.id, :users, touch: true)
-      end
     end
 
     def create_missing!(login_data)
