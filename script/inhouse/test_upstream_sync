@@ -142,12 +142,23 @@ mv "$tmp/branch" "$tmp/old-branch"
 bash script/inhouse/upstream_sync
 test "$(cat "$tmp/branch")" != "$(cat "$tmp/old-branch")"
 test "$base_before" != "$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
+export UPSTREAM_SYNC_STATE="$tmp/hosted-state"
+export UPSTREAM_SYNC_PREPARED_OUTPUT="$tmp/hosted-output"
+: > "$UPSTREAM_SYNC_PREPARED_OUTPUT"
+# Applying without a previously prepared state must not merge.
+UPSTREAM_SYNC_MODE=apply bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+UPSTREAM_SYNC_MODE=prepare bash script/inhouse/upstream_sync
+test ! -f "$tmp/merged"
+grep -qx prepared=true "$UPSTREAM_SYNC_PREPARED_OUTPUT"
+test -f "$UPSTREAM_SYNC_STATE/pending-tag-v19.0.0"
 touch "$tmp/interrupt"
-if bash script/inhouse/upstream_sync; then exit 1; fi
+if UPSTREAM_SYNC_MODE=apply bash script/inhouse/upstream_sync; then exit 1; fi
 test -f "$tmp/merged"
 if git --git-dir="$tmp/fork" show-ref --verify --quiet refs/tags/v19.0.0; then exit 1; fi
 bash script/inhouse/upstream_sync
 test "$(git --git-dir="$tmp/fork" rev-parse refs/tags/v19.0.0)" = "$(cat "$tmp/merged")"
+unset UPSTREAM_SYNC_STATE UPSTREAM_SYNC_PREPARED_OUTPUT
 bash script/inhouse/upstream_sync
 git checkout -q --detach "$root"
 echo conflict > same
