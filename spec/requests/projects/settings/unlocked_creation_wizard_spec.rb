@@ -74,12 +74,12 @@ RSpec.describe "Project initiation request unlocked through configuration",
 
   it "opens the wizard once it is enabled", :aggregate_failures do
     project.update!(project_creation_wizard_enabled: true)
+    create(:project_custom_field_project_mapping, project:, creation_wizard: true)
 
     get project_creation_wizard_path(project)
-    expect(response).to have_http_status(:found)
 
-    follow_redirect!
     expect(response).to have_http_status(:ok)
+    expect(flash[:error]).to be_nil
   end
 
   it "lists the unlock in the frontend configuration" do
