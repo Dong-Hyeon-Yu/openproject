@@ -7,11 +7,11 @@ services:
     ports:
       - "${PORT:-3000}:3000"
     environment:
-      OPENPROJECT_UNLOCKED__FEATURES: "placeholder_users"
+      OPENPROJECT_UNLOCKED__FEATURES: "xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,placeholder_users,customize_life_cycle,custom_actions,work_package_subject_generation,project_creation_wizard,custom_field_hierarchies"
 
   worker:
     environment:
-      OPENPROJECT_UNLOCKED__FEATURES: "placeholder_users"
+      OPENPROJECT_UNLOCKED__FEATURES: "xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,placeholder_users,customize_life_cycle,custom_actions,work_package_subject_generation,project_creation_wizard,custom_field_hierarchies"
 
   frontend:
     # use these ports to be able to access the stack under http://localhost:4200
