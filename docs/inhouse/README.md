@@ -12,6 +12,7 @@
 OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,placeholder_users,customize_life_cycle,custom_actions,work_package_subject_generation,project_creation_wizard,custom_field_hierarchies"
 OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,customize_life_cycle"
 OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,custom_actions"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,work_package_subject_generation"
 ```
 
 - 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
@@ -27,6 +28,7 @@ OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,r
 - [리소스 관리](features/resource_management.md)는 리소스 플래너에서 사람별 작업량을 계획하고 작업에 시간을 배정합니다.
 - [수명 주기 사용자 지정](features/customize_life_cycle.md)은 프로젝트 단계와 게이트를 직접 정의합니다.
 - [자동화](features/custom_actions.md)는 작업 패키지에 버튼을 추가해 상태·담당자 등 여러 값을 한 번에 바꿉니다. 기능 이름은 `custom_actions`입니다.
+- [작업 패키지 제목 자동 생성](features/work_package_subject_generation.md)은 유형별 패턴으로 작업 패키지 제목을 만듭니다. 자동화(`custom_actions`)와 함께 쓰는 별도 키입니다.
 
 ## 사내 패치를 지키는 spec 묶음
 
