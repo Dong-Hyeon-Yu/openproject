@@ -12,6 +12,7 @@ files=(
   spec/requests/work_packages/unlocked_sharing_spec.rb
   spec/requests/placeholder_users/unlocked_placeholder_users_spec.rb
   spec/requests/admin/settings/unlocked_project_phase_definitions_spec.rb
+  spec/requests/automations/unlocked_automations_spec.rb
   modules/costs/spec/models/time_entry_spec.rb
   modules/costs/spec/requests/admin/time_settings_spec.rb
   modules/costs/spec/contracts/time_entries/*_spec.rb
