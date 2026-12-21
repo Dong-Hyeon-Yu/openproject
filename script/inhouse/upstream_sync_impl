@@ -13,9 +13,19 @@ if [[ "${1:-}" != "" && "$1" != --dry-run ]] || (( $# > 1 )); then
   exit 2
 fi
 
-state="$(git rev-parse --path-format=absolute --git-common-dir)/upstream-sync"
+mode="${UPSTREAM_SYNC_MODE:-standalone}"
+case "$mode" in
+  standalone) ;;
+  prepare|apply)
+    [[ -z "${1:-}" && -n "${UPSTREAM_SYNC_STATE:-}" && -n "${UPSTREAM_SYNC_PREPARED_OUTPUT:-}" ]] || exit 2
+    ;;
+  *) exit 2 ;;
+esac
+work="$(git rev-parse --path-format=absolute --git-common-dir)/upstream-sync"
+state="${UPSTREAM_SYNC_STATE:-$work}"
+mkdir -p "$work"
 mkdir -p "$state"
-exec 9>"$state/lock"
+exec 9>"$work/lock"
 flock -n 9 || exit 0
 
 # Keep all checks for fork changes. An exact upstream blob can only introduce
@@ -134,6 +144,10 @@ if [[ "${1:-}" != --dry-run && -z "$number" && "$rows" != '[]' ]]; then
   exit 0
 fi
 
+if [[ "$mode" == apply && ( -z "$number" || ! -f "$state/pending-tag-$tag" ) ]]; then
+  echo "No prepared open PR for the current release and base; no changes made."
+  exit 0
+fi
 remote_ref="refs/heads/$branch"
 existing="$(git ls-remote "https://github.com/$repo.git" "$remote_ref")"
 if [[ "${1:-}" != --dry-run && "${existing%%$'\t'*}" == "$release" ]]; then
@@ -151,7 +165,7 @@ else
   git update-ref -d "refs/upstream-sync/candidates/$branch"
 fi
 
-run="$(mktemp -d "$state/run.XXXXXXXX")"
+run="$(mktemp -d "$work/run.XXXXXXXX")"
 git worktree add --quiet --detach "$run/tree" "$base"
 trap 'git worktree remove --force "$run/tree"' EXIT
 export GIT_AUTHOR_NAME='OpenProject upstream sync' GIT_COMMITTER_NAME='OpenProject upstream sync'
@@ -188,6 +202,10 @@ sha="$(git rev-parse HEAD)"
 for role in review verify; do
   export GITHUB_OUTPUT="$state/$sha.$role"
   if ! grep -qE '^status=(pass|changes_requested)$' "$GITHUB_OUTPUT" 2>/dev/null; then
+    if [[ "$mode" == apply ]]; then
+      echo "Review state is missing; no changes made."
+      exit 0
+    fi
     : > "$GITHUB_OUTPUT"
     python3 "$scripts/upstream_agent.py" "$role"
   fi
@@ -237,8 +255,20 @@ else
     fi
     validated_tree="$(upstream_candidate_tree "$base" "$release")"
     pending="$state/pending-tag-$tag"
-    printf '%s %s %s %s\n' "$number" "$base" "$sha" "$validated_tree" > "$pending.tmp"
-    mv -- "$pending.tmp" "$pending"
+    prepared="$number $base $sha $validated_tree"
+    if [[ "$mode" == apply ]]; then
+      if [[ ! -f "$pending" || "$(cat "$pending")" != "$prepared" ]]; then
+        echo "No matching persisted merge intent; leaving the PR open."
+        exit 0
+      fi
+    else
+      printf '%s\n' "$prepared" > "$pending.tmp"
+      mv -- "$pending.tmp" "$pending"
+      if [[ "$mode" == prepare ]]; then
+        printf 'prepared=true\n' >> "$UPSTREAM_SYNC_PREPARED_OUTPUT"
+        exit 0
+      fi
+    fi
     test "$(git ls-remote "$remote" refs/heads/inhouse | cut -f1)" = "$base"
     gh pr merge "$number" -R "$repo" --merge --match-head-commit "$sha"
     tag_merged_pr "$tag" "$number" "$base" "$sha" "$validated_tree"

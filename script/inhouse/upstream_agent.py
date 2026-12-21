@@ -71,6 +71,12 @@ def codex(prompt, model, effort):
 
 def claude(prompt, model):
     with tempfile.TemporaryDirectory() as directory:
+        env = None
+        if os.environ.get("UPSTREAM_SYNC_MODE") in ("prepare", "apply"):
+            env = {key: os.environ[key] for key in (
+                "PATH", "LANG", "LC_ALL", "CI", "CLAUDE_CODE_OAUTH_TOKEN",
+            ) if key in os.environ}
+            env.update(HOME=directory, CLAUDE_CONFIG_DIR=directory)
         result = subprocess.run(
             [
                 "claude", "-p", "--model", model, "--tools", "",
@@ -78,7 +84,7 @@ def claude(prompt, model):
                 "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence",
                 "--output-format", "json",
             ],
-            input=prompt, text=True, capture_output=True, cwd=directory, timeout=150,
+            input=prompt, text=True, capture_output=True, cwd=directory, env=env, timeout=150,
         )
     if result.returncode:
         message = (result.stdout + result.stderr).lower()
