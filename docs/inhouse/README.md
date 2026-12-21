@@ -9,7 +9,12 @@
 목록에 든 기능은 `EnterpriseToken.allows_to?`가 토큰 없이 `true`를 반환합니다.
 
 ```shell
-OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,placeholder_users,customize_life_cycle,custom_actions,work_package_subject_generation,project_creation_wizard,custom_field_hierarchies"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,customize_life_cycle"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,custom_actions"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,work_package_subject_generation"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,project_creation_wizard"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,custom_field_hierarchies"
 ```
 
 - 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
@@ -21,6 +26,13 @@ OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,r
 - [간트 기준선 비교](features/baseline_comparison.md)는 간트 차트에서 현재 일정과 과거 일정을 비교합니다.
 - [팀 플래너](features/team_planner_view.md)는 담당자별 작업 일정을 한 달력에서 보고 조정할 수 있습니다.
 - [작업 패키지 공유](features/work_package_sharing.md)는 작업 패키지별로 보기, 댓글 또는 편집 권한을 줄 수 있습니다.
+- [플레이스홀더 사용자](features/placeholder_users.md)는 계정 없는 인원에게 작업과 프로젝트 역할을 배정합니다.
+- [리소스 관리](features/resource_management.md)는 리소스 플래너에서 사람별 작업량을 계획하고 작업에 시간을 배정합니다.
+- [수명 주기 사용자 지정](features/customize_life_cycle.md)은 프로젝트 단계와 게이트를 직접 정의합니다.
+- [자동화](features/custom_actions.md)는 작업 패키지에 버튼을 추가해 상태·담당자 등 여러 값을 한 번에 바꿉니다. 기능 이름은 `custom_actions`입니다.
+- [작업 패키지 제목 자동 생성](features/work_package_subject_generation.md)은 유형별 패턴으로 작업 패키지 제목을 만듭니다. 자동화(`custom_actions`)와 함께 쓰는 별도 키입니다.
+- [프로젝트 시작 요청](features/project_creation_wizard.md)은 프로젝트 관리자가 단계별로 프로젝트 정보를 채워 제출하게 합니다.
+- [사용자 정의 필드 계층](features/custom_field_hierarchies.md)은 부서·분류처럼 트리 구조 값을 갖는 사용자 정의 필드를 만듭니다.
 
 ## 사내 패치를 지키는 spec 묶음
 
