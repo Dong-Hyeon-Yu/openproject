@@ -43,6 +43,13 @@ RSpec.describe "Work package sharing unlocked through configuration",
     create(:user, member_with_roles: { project => role }, global_permissions: %i[view_all_principals])
   end
 
+  shared_let(:inviter) do
+    role = create(:project_role,
+                  permissions: %i[view_work_packages view_shared_work_packages share_work_packages
+                                  invite_members_by_email])
+    create(:user, member_with_roles: { project => role }, global_permissions: %i[view_all_principals])
+  end
+
   let(:turbo_headers) { { "Accept" => Mime[:turbo_stream].to_s } }
 
   it "links to sharing queries and notifications without upsells", :aggregate_failures do
@@ -94,6 +101,32 @@ RSpec.describe "Work package sharing unlocked through configuration",
     expect(response).to have_http_status(:ok)
     expect(recipient.members.where(project:)).to be_empty
     expect(WorkPackage.visible(recipient)).to be_empty
+  end
+
+  it "invites a person without an account by e-mail", :aggregate_failures do
+    login_as(inviter)
+
+    post work_package_members_path(work_package),
+         params: { member: { user_ids: ["guest@example.com"], role_id: view_role.id } },
+         headers: turbo_headers
+
+    expect(response).to have_http_status(:ok)
+    guest = User.find_by!(mail: "guest@example.com")
+    expect(guest).to be_invited
+    share = Member.find_by!(principal: guest, entity: work_package)
+    expect(share.roles).to contain_exactly(view_role)
+    expect(guest).not_to be_member_of(project)
+    expect(WorkPackage.visible(guest)).to contain_exactly(work_package)
+  end
+
+  it "does not invite by e-mail without the invite permission" do
+    login_as(sharer)
+
+    post work_package_members_path(work_package),
+         params: { member: { user_ids: ["guest@example.com"], role_id: view_role.id } },
+         headers: turbo_headers
+
+    expect(User.find_by(mail: "guest@example.com")).to be_nil
   end
 
   def expect_shared_with_me_to_list_work_package

@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=Dong-Hyeon-Yu/openproject
+scripts="$(cd "$(dirname "$0")" && pwd)"
+cd "$scripts/../.."
+source "$scripts/upstream_eligibility"
+remote="https://github.com/$repo.git"
+git_auth=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential')
+
+if [[ "${1:-}" != "" && "$1" != --dry-run ]] || (( $# > 1 )); then
+  echo "Usage: $0 [--dry-run]" >&2
+  exit 2
+fi
+
+mode="${UPSTREAM_SYNC_MODE:-standalone}"
+case "$mode" in
+  standalone) ;;
+  prepare|apply)
+    [[ -z "${1:-}" && -n "${UPSTREAM_SYNC_STATE:-}" && -n "${UPSTREAM_SYNC_PREPARED_OUTPUT:-}" ]] || exit 2
+    ;;
+  *) exit 2 ;;
+esac
+work="$(git rev-parse --path-format=absolute --git-common-dir)/upstream-sync"
+state="${UPSTREAM_SYNC_STATE:-$work}"
+mkdir -p "$work"
+mkdir -p "$state"
+exec 9>"$work/lock"
+flock -n 9 || exit 0
+
+# Keep all checks for fork changes. An exact upstream blob can only introduce
+# inherited EOL whitespace; other violations still fail the global check.
+check_candidate_whitespace() {
+  local base="$1" release="$2" candidate="$3" path candidate_blob upstream_blob
+  local -a paths=()
+  if git diff --check "$base" "$candidate" >/dev/null; then
+    return 0
+  fi
+  git -c core.whitespace=blank-at-eof,space-before-tab,-blank-at-eol \
+    diff --check "$base" "$candidate" || return
+  git diff --no-renames --diff-filter=AMT --name-only -z "$base" "$candidate" > "$run/paths" || return
+  while IFS= read -r -d '' path; do
+    candidate_blob="$(git rev-parse --verify "$candidate:$path")" || return
+    upstream_blob="$(git rev-parse --verify "$release:$path" 2>/dev/null)" || upstream_blob=
+    if [[ "$candidate_blob" != "$upstream_blob" ]]; then
+      paths+=("$path")
+    fi
+  done < "$run/paths"
+  if ((${#paths[@]})); then
+    GIT_LITERAL_PATHSPECS=1 git diff --check "$base" "$candidate" -- "${paths[@]}"
+  fi
+}
+
+auto_merge_allowed() {
+  local base="$1" sha="$2" protection runs path scan=false frontend=false
+  if ! protection="$(gh api "repos/$repo/branches/inhouse/protection")" ||
+     ! jq -e '
+       .enforce_admins.enabled == true and .required_status_checks.strict == true and
+       any(.required_status_checks.checks[]?; .context == "In-house spec bundle" and .app_id == 15368)
+     ' <<< "$protection" >/dev/null; then
+    echo "Auto-merge withheld: strict inhouse protection with GitHub Actions CI and no admin bypass could not be verified."
+    return 1
+  fi
+  if ! runs="$(gh api "repos/$repo/actions/runs?event=pull_request&head_sha=$sha&per_page=100")"; then
+    echo "Auto-merge withheld: pull request workflows could not be verified."
+    return 1
+  fi
+  git diff --no-renames --name-only -z "$base" "$sha" > "$run/paths" || return
+  while IFS= read -r -d '' path; do
+    case "$path" in
+      Gemfile.lock|*/Gemfile.lock|package-lock.json|*/package-lock.json|npm-shrinkwrap.json|*/npm-shrinkwrap.json|yarn.lock|*/yarn.lock|pnpm-lock.yaml|*/pnpm-lock.yaml|osv-scanner.toml|*/osv-scanner.toml|.github/workflows/inhouse-dependency-review.yml)
+        scan=true ;;
+    esac
+    case "/$path" in
+      */frontend/*.ts|*/frontend/*.tsx|*/frontend/*.js|*/frontend/*.mjs|*/frontend/*.json|/COPYRIGHT_short|/.github/workflows/test-frontend-unit.yml)
+        frontend=true ;;
+    esac
+  done < "$run/paths"
+  if ! jq -e --arg sha "$sha" --argjson scan "$scan" --argjson frontend "$frontend" '
+    .workflow_runs as $runs |
+    def passed($name):
+      ($runs | map(select(.name == $name and .head_sha == $sha)) | first | .conclusion) == "success";
+    passed("RuboCop") and passed("Migrations without optional extensions") and
+    (($scan | not) or passed("In-house dependency review")) and
+    (($frontend | not) or passed("Frontend test suite"))
+  ' <<< "$runs" >/dev/null; then
+    echo "Auto-merge withheld: an applicable lint, migration, frontend, or dependency workflow has not succeeded."
+    return 1
+  fi
+}
+
+tag_merged_pr() {
+  local tag="$1" number="$2" base="$3" candidate="$4" validated_tree="$5"
+  local pr merged target
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$number" =~ ^[0-9]+$ ]]
+  pr="$(gh api "repos/$repo/pulls/$number")"
+  if jq -e '.state == "closed" and .merged == false' <<< "$pr" >/dev/null; then
+    rm -- "$state/pending-tag-$tag"
+    return 0
+  fi
+  if ! jq -e --arg candidate "$candidate" --arg repo "$repo" \
+      '.merged == true and .base.ref == "inhouse" and .head.sha == $candidate and .head.repo.full_name == $repo' <<< "$pr" >/dev/null; then
+    return 0
+  fi
+  merged="$(jq -er '.merge_commit_sha | select(test("^[0-9a-f]{40}$"))' <<< "$pr")"
+  git fetch --no-tags "$remote" refs/heads/inhouse
+  git merge-base --is-ancestor "$merged" FETCH_HEAD
+  test "$(git show -s --format=%P "$merged")" = "$base $candidate"
+  test "$(git rev-parse "$merged^{tree}")" = "$validated_tree"
+  target="$(git ls-remote "$remote" "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | cut -f1)"
+  if [[ -n "$target" ]]; then
+    test "$target" = "$merged"
+  else
+    "${git_auth[@]}" push "$remote" "$merged:refs/tags/$tag"
+  fi
+  rm -- "$state/pending-tag-$tag"
+  echo "Tagged $merged as $tag."
+}
+
+if [[ "${1:-}" != --dry-run ]]; then
+  for pending in "$state"/pending-tag-v*; do
+    [[ -f "$pending" ]] || continue
+    IFS=' ' read -r number test_base candidate validated_tree < "$pending"
+    tag_merged_pr "${pending##*/pending-tag-}" "$number" "$test_base" "$candidate" "$validated_tree"
+  done
+fi
+
+tag="$(gh api repos/opf/openproject/releases/latest --jq .tag_name)"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+git fetch --no-tags "https://github.com/$repo.git" refs/heads/inhouse
+base="$(git rev-parse FETCH_HEAD)"
+git fetch --no-tags https://github.com/opf/openproject.git "refs/tags/$tag"
+release="$(git rev-parse 'FETCH_HEAD^{commit}')"
+if git merge-base --is-ancestor "$release" "$base"; then
+  echo "inhouse already contains $tag."
+  exit 0
+fi
+
+branch="sync/$tag-${base:0:12}"
+rows="$(gh pr list -R "$repo" --base inhouse --head "$branch" --state all --json number,state,isDraft)"
+number="$(python3 -c 'import json,sys; print(next((p["number"] for p in json.load(sys.stdin) if p["state"] == "OPEN"), ""))' <<< "$rows")"
+if [[ "${1:-}" != --dry-run && -z "$number" && "$rows" != '[]' ]]; then
+  echo "A closed or merged PR already exists for $branch."
+  exit 0
+fi
+
+if [[ "$mode" == apply && ( -z "$number" || ! -f "$state/pending-tag-$tag" ) ]]; then
+  echo "No prepared open PR for the current release and base; no changes made."
+  exit 0
+fi
+remote_ref="refs/heads/$branch"
+existing="$(git ls-remote "https://github.com/$repo.git" "$remote_ref")"
+if [[ "${1:-}" != --dry-run && "${existing%%$'\t'*}" == "$release" ]]; then
+  if [[ -z "$number" ]]; then
+    gh pr create -R "$repo" --head "$branch" --base inhouse --draft \
+      --title "Merge upstream $tag (conflicts)" \
+      --body "The upstream release conflicts with inhouse. Resolve and review manually; this PR will not be merged or tagged automatically."
+  fi
+  echo "Conflict: $tag requires manual review."
+  exit 0
+fi
+if [[ -n "$existing" && "${existing%%$'\t'*}" != "$release" ]]; then
+  git fetch --no-tags "https://github.com/$repo.git" "+$remote_ref:refs/upstream-sync/candidates/$branch"
+else
+  git update-ref -d "refs/upstream-sync/candidates/$branch"
+fi
+
+run="$(mktemp -d "$work/run.XXXXXXXX")"
+git worktree add --quiet --detach "$run/tree" "$base"
+trap 'git worktree remove --force "$run/tree"' EXIT
+export GIT_AUTHOR_NAME='OpenProject upstream sync' GIT_COMMITTER_NAME='OpenProject upstream sync'
+export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+export BASE_SHA="$base" UPSTREAM_SHA="$release"
+export GITHUB_OUTPUT="$run/merge" GITHUB_STEP_SUMMARY="$run/summary.md"
+cd "$run/tree"
+"$scripts/upstream_merge" "$base" "$release" "$branch"
+if [[ "${1:-}" == --dry-run ]]; then
+  if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+    git diff --name-only --diff-filter=U
+  else
+    check_candidate_whitespace "$base" "$release" HEAD
+    echo "Dry run: prepared $tag on the current inhouse commit."
+  fi
+  exit 0
+fi
+
+if ! upstream_candidate_clean "$base" "$release" HEAD; then
+  echo "Conflict or manual edits: $tag requires review; no automatic merge."
+  if [[ -z "$number" && -z "$existing" && -n "$(git ls-files -u)" ]]; then
+    "${git_auth[@]}" push "$remote" "$release:$remote_ref"
+    gh pr create -R "$repo" --head "$branch" --base inhouse --draft \
+      --title "Merge upstream $tag (conflicts)" \
+      --body "The upstream release conflicts with inhouse. Resolve and review manually; this PR will not be merged or tagged automatically."
+  fi
+  exit 0
+fi
+test "$(git show -s --format=%P HEAD)" = "$base $release"
+test -z "$(git status --porcelain)"
+check_candidate_whitespace "$base" "$release" HEAD
+sha="$(git rev-parse HEAD)"
+for role in review verify; do
+  export GITHUB_OUTPUT="$state/$sha.$role"
+  if ! grep -qE '^status=(pass|changes_requested)$' "$GITHUB_OUTPUT" 2>/dev/null; then
+    if [[ "$mode" == apply ]]; then
+      echo "Review state is missing; no changes made."
+      exit 0
+    fi
+    : > "$GITHUB_OUTPUT"
+    python3 "$scripts/upstream_agent.py" "$role"
+  fi
+done
+review="$(sed -n 's/^status=//p' "$state/$sha.review")"
+verify="$(sed -n 's/^status=//p' "$state/$sha.verify")"
+
+if ! grep -qx 'reused=true' "$run/merge"; then
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push \
+    "https://github.com/$repo.git" "HEAD:$remote_ref"
+fi
+
+specs=pending
+if [[ -n "$number" ]]; then
+  checks="$(gh pr view "$number" -R "$repo" --json headRefOid,statusCheckRollup)"
+  test "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["headRefOid"])' <<< "$checks")" = "$sha"
+  specs="$(python3 -c 'import json,sys; checks = json.load(sys.stdin)["statusCheckRollup"]; print(next((c.get("conclusion") or "pending" for c in checks if c.get("name") == "In-house spec bundle" and c.get("workflowName") == "In-house spec bundle"), "pending"))' <<< "$checks")"
+fi
+{
+  printf 'Merges [OpenProject %s](https://github.com/opf/openproject/releases/tag/%s) into `inhouse`.\n\n' "$tag" "$tag"
+  printf -- '- Candidate `%s`\n- Code review **%s**\n- Coverage review **%s**\n- In-house specs **%s**\n' "$sha" "$review" "$verify" "$specs"
+} > "$run/pr.md"
+
+if [[ -z "$number" ]]; then
+  gh pr create -R "$repo" --head "$branch" --base inhouse --draft \
+    --title "Merge upstream $tag" --body-file "$run/pr.md"
+else
+  gh pr edit "$number" -R "$repo" --body-file "$run/pr.md"
+  if [[ "$review" == pass && "$verify" == pass && "$specs" == SUCCESS ]]; then
+    auto_merge_allowed "$base" "$sha" || exit 0
+    pr="$(gh api "repos/$repo/pulls/$number")"
+    if [[ "$(jq -r .draft <<< "$pr")" == true ]]; then
+      gh pr ready "$number" -R "$repo"
+      pr="$(gh api "repos/$repo/pulls/$number")"
+    fi
+    if ! jq -e --arg base "$base" --arg sha "$sha" --arg branch "$branch" --arg repo "$repo" \
+        '.state == "open" and .draft == false and .mergeable == true and
+         .base.ref == "inhouse" and .base.sha == $base and
+         .head.ref == $branch and .head.sha == $sha and .head.repo.full_name == $repo' \
+        <<< "$pr" >/dev/null; then
+      echo "PR has changed or is not mergeable; leaving it open."
+      exit 0
+    fi
+    if [[ -n "$(git ls-remote "$remote" "refs/tags/$tag")" ]]; then
+      echo "Tag $tag already exists; leaving the PR open."
+      exit 1
+    fi
+    validated_tree="$(upstream_candidate_tree "$base" "$release")"
+    pending="$state/pending-tag-$tag"
+    prepared="$number $base $sha $validated_tree"
+    if [[ "$mode" == apply ]]; then
+      if [[ ! -f "$pending" || "$(cat "$pending")" != "$prepared" ]]; then
+        echo "No matching persisted merge intent; leaving the PR open."
+        exit 0
+      fi
+    else
+      printf '%s\n' "$prepared" > "$pending.tmp"
+      mv -- "$pending.tmp" "$pending"
+      if [[ "$mode" == prepare ]]; then
+        printf 'prepared=true\n' >> "$UPSTREAM_SYNC_PREPARED_OUTPUT"
+        exit 0
+      fi
+    fi
+    test "$(git ls-remote "$remote" refs/heads/inhouse | cut -f1)" = "$base"
+    gh pr merge "$number" -R "$repo" --merge --match-head-commit "$sha"
+    tag_merged_pr "$tag" "$number" "$base" "$sha" "$validated_tree"
+  fi
+fi

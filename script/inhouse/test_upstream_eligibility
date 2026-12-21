@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/upstream_eligibility"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git init -q "$tmp"
+cd "$tmp"
+git config user.name Test
+git config user.email test@example.invalid
+echo original > same
+git add .
+git commit -qm initial
+root="$(git rev-parse HEAD)"
+echo inhouse > same
+git commit -qam inhouse
+base="$(git rev-parse HEAD)"
+git checkout -q --detach "$root"
+echo upstream > new
+git add .
+git commit -qm release
+release="$(git rev-parse HEAD)"
+git checkout -q --detach "$base"
+git merge -q --no-ff --no-edit "$release"
+good="$(git rev-parse HEAD)"
+upstream_candidate_clean "$base" "$release" "$good"
+test "$(upstream_candidate_tree "$base" "$release")" = "$(git rev-parse HEAD^{tree})"
+echo additional > new
+git commit -qam modified
+bad="$(git rev-parse HEAD)"
+if upstream_candidate_clean "$base" "$release" "$bad"; then exit 1; fi
+git checkout -q --detach "$root"
+echo conflict > same
+git commit -qam conflicting
+if upstream_candidate_tree "$base" HEAD; then exit 1; fi
+echo 'PASS: clean merge, altered candidate, conflict'
