@@ -22,6 +22,7 @@ OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,r
 - [팀 플래너](features/team_planner_view.md)는 담당자별 작업 일정을 한 달력에서 보고 조정할 수 있습니다.
 - [작업 패키지 공유](features/work_package_sharing.md)는 작업 패키지별로 보기, 댓글 또는 편집 권한을 줄 수 있습니다.
 - [플레이스홀더 사용자](features/placeholder_users.md)는 계정 없는 인원에게 작업과 프로젝트 역할을 배정합니다.
+- [리소스 관리](features/resource_management.md)는 리소스 플래너에서 사람별 작업량을 계획하고 작업에 시간을 배정합니다.
 
 ## 사내 패치를 지키는 spec 묶음
 
