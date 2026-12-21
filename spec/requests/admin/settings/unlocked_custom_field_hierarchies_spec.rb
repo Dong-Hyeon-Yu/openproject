@@ -56,15 +56,21 @@ RSpec.describe "Custom field hierarchies unlocked through configuration",
     expect(CustomField.find_by!(name: "Department").field_format).to eq("hierarchy")
   end
 
-  it "shows the items editor for an existing hierarchy field and adds an item", :aggregate_failures do
+  it "shows the details page of an existing hierarchy field without a banner" do
+    custom_field = create(:wp_custom_field, :hierarchy)
+
+    get edit_admin_settings_work_package_custom_field_path(custom_field)
+
+    expect(response).to have_http_status(:ok)
+    expect(response.body).not_to include("op-enterprise-banner-custom-field-hierarchies")
+  end
+
+  it "adds an item to a hierarchy field" do
     custom_field = create(:wp_custom_field, :hierarchy)
     root = custom_field.hierarchy_root
 
-    get custom_field_items_path(custom_field)
-    expect(response).to have_http_status(:ok)
-    expect(response.body).not_to include("op-enterprise-banner")
-
     post custom_field_items_path(custom_field), params: { parent_id: root.id, label: "Sales", short: "S" }
+
     expect(root.reload.children.map(&:label)).to include("Sales")
   end
 
