@@ -34,22 +34,15 @@ bundle exec rspec $(script/inhouse/spec_bundle)
 
 ## 업스트림 자동 병합
 
-`script/inhouse/upstream_sync`는 Codex와 GitHub CLI에 로그인된 호스트에서 실행합니다.
-호스트의 사용자 타이머가 6시간마다 `opf/openproject`의 공식 최신 안정 릴리스를 조회합니다.
-`script/inhouse/upstream_sync --dry-run`은 릴리스 조회와 로컬 Git 병합만 수행합니다.
+`script/inhouse/upstream_sync`는 Codex 및 GitHub CLI에 로그인된 기존 호스트의 6시간 타이머가 실행합니다. `opf/openproject`의 공식 최신 안정 릴리스가 대상이며 새 메이저 버전도 포함합니다. `--dry-run`은 GitHub에 브랜치, PR 또는 태그를 쓰지 않습니다. 같은 조회 간격에 안정 릴리스가 여러 개 게시되면 최신 릴리스만 대상으로 삼습니다.
 
-1. 릴리스가 `inhouse`에 포함되어 있으면 종료합니다. 새 릴리스를 `sync/<태그>-<기준 커밋>` 후보로 병합합니다.
-2. Codex가 텍스트 충돌을 해결합니다. 워크플로 파일, 바이너리, 삭제 충돌은 로그를 확인하고 수동 해결합니다.
-3. Claude가 코드 회귀를 검토하고 Codex가 spec 묶음의 테스트 범위를 검토합니다. 일시적 오류는 한 번 재시도합니다. 구독 한도나 인증 오류로 공급자를 쓸 수 없으면 다른 CLI를 사용합니다.
-4. GitHub에 초안 PR을 게시합니다. GitHub Actions에서 기존 in-house spec 검사가 성공하고 두 리뷰가 통과하면 다음 실행에서 PR을 리뷰 가능 상태로 바꿉니다. `inhouse`에 반영하려면 PR을 병합합니다.
+1. 새 릴리스를 `sync/<태그>-<기준 커밋>` 브랜치로 준비합니다. 충돌이 있으면 해결하거나 태그하지 않고 검토용 초안 PR을 엽니다.
+2. 충돌 없는 후보는 업스트림 태그와 완전히 같은 파일의 기존 줄 끝 공백만 예외로 처리합니다. 코드·테스트 범위 리뷰는 기존 로컬 CLI 설정을 사용합니다.
+3. 다음 실행에서 두 리뷰, `In-house spec bundle`, RuboCop, 마이그레이션과 적용 대상 프런트엔드·OSV 검사가 통과해야 머지합니다. 머지 커밋의 부모와 Git 트리를 확인한 뒤 해당 버전 태그를 붙입니다.
 
-Codex는 호스트에 저장된 ChatGPT 구독 로그인을 사용합니다. `codex login status`로 인증 상태를 확인합니다.
-`gh`에 이 저장소의 브랜치와 워크플로 변경을 푸시하고 PR을 열 수 있는 계정으로 로그인합니다.
-Claude는 기존 로컬 CLI 로그인을 사용합니다.
+자동 머지를 활성화하기 전에 `inhouse` 클래식 브랜치 보호에서 GitHub Actions의 `In-house spec bundle`을 필수로 지정하고, 최신 기준 브랜치 검사와 관리자 우회 금지를 켭니다. 실제 타이머 계정에서 `gh api repos/Dong-Hyeon-Yu/openproject/branches/inhouse/protection`이 설정을 읽을 수 있고, 같은 계정으로 브랜치·워크플로 변경을 푸시하고 PR을 머지할 수 있는지 확인합니다. 보호 설정을 확인할 수 없으면 PR만 남깁니다.
 
-Codex는 CLI의 기본 모델을 사용합니다. 필요하면 `CODEX_MERGE_MODEL`, `CODEX_REVIEW_MODEL`, `CODEX_VERIFY_MODEL`로 바꿉니다.
-Claude의 기본 모델은 `sonnet`이며 `CLAUDE_SYNC_MODEL`로 바꿉니다.
-모델 소견은 로컬 Git 디렉터리의 `upstream-sync/run.*/summary.md`에서 확인합니다.
+기존 타이머가 새 `inhouse` 코드로 실행되는지 확인한 다음 `script/inhouse/upstream_sync --dry-run`으로 첫 후보를 점검합니다. 모델 소견은 로컬 Git 디렉터리의 `upstream-sync/run.*/summary.md`에서 확인할 수 있습니다.
 
 ## 업스트림 워크플로 정리 제안
 
