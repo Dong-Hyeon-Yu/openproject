@@ -15,6 +15,7 @@ files=(
   spec/requests/automations/unlocked_automations_spec.rb
   spec/requests/work_package_types/unlocked_subject_generation_spec.rb
   spec/requests/projects/settings/unlocked_creation_wizard_spec.rb
+  spec/requests/admin/settings/unlocked_custom_field_hierarchies_spec.rb
   modules/costs/spec/models/time_entry_spec.rb
   modules/costs/spec/requests/admin/time_settings_spec.rb
   modules/costs/spec/contracts/time_entries/*_spec.rb
