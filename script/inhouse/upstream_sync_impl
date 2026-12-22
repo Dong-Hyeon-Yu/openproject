@@ -139,18 +139,19 @@ fi
 branch="sync/$tag"
 remote_ref="refs/heads/$branch"
 # Only the sync app's own PRs count; a fork can open a PR from a branch with the same name.
-rows="$(gh pr list -R "$repo" --base inhouse --head "$branch" --state all --json number,state,headRefOid,isCrossRepository,author |
+rows="$(gh pr list -R "$repo" --base inhouse --head "$branch" --state all --json number,state,headRefOid,body,isCrossRepository,author |
   jq 'map(select(.isCrossRepository == false and .author.is_bot == true))')"
 number="$(jq -r 'map(select(.state == "OPEN")) | first | .number // empty' <<< "$rows")"
 existing="$(git ls-remote "$remote" "$remote_ref")"
 existing="${existing%%$'\t'*}"
 
-# A PR closed without merging rejects the candidate it carried: the conflict
-# placeholder, or a merge of this exact base and release.
+# A PR closed without merging rejects what it carried on this base: a merge
+# of this base and release, or a conflict placeholder found on this base.
 rejected_candidate() {
   local oid parents
-  for oid in $(jq -r '.[] | select(.state == "CLOSED") | .headRefOid' <<< "$rows"); do
-    [[ "$oid" == "$release" ]] && return 0
+  jq -e --arg release "$release" --arg marker "$conflict_marker" \
+    'any(.[]; .state == "CLOSED" and .headRefOid == $release and (.body | contains($marker)))' <<< "$rows" >/dev/null && return 0
+  for oid in $(jq -r --arg release "$release" '.[] | select(.state == "CLOSED" and .headRefOid != $release) | .headRefOid' <<< "$rows"); do
     parents="$(gh api "repos/$repo/commits/$oid" --jq '[.parents[].sha] | join(" ")')" || continue
     [[ "$parents" == "$base $release" ]] && return 0
   done
@@ -174,7 +175,8 @@ close_superseded() {
     done
 }
 
-conflict_body="The upstream release conflicts with inhouse. Resolve and review manually; this PR will not be merged or tagged automatically."
+conflict_marker="Conflict found on inhouse $base."
+conflict_body="The upstream release conflicts with inhouse. Resolve and review manually; this PR will not be merged or tagged automatically. $conflict_marker"
 
 if [[ "${1:-}" != --dry-run && -z "$number" ]] && rejected_candidate; then
   echo "A closed PR already rejected $tag on this inhouse commit."
@@ -185,19 +187,14 @@ if [[ "$mode" == apply && ( -z "$number" || ! -f "$state/pending-tag-$tag" ) ]];
   echo "No prepared open PR for the current release and base; no changes made."
   exit 0
 fi
-if [[ "${1:-}" != --dry-run && "$existing" == "$release" ]]; then
-  if [[ -z "$number" ]]; then
-    number="$(create_pr --title "Merge upstream $tag (conflicts)" --body "$conflict_body")"
-  fi
-  close_superseded "$number"
-  echo "Conflict: $tag requires manual review."
-  exit 0
-fi
-# The branch is reused for the release. A bot candidate built on an older
-# inhouse commit is rebuilt; anything else on the branch was edited by hand.
+# The branch is reused for the release. The conflict placeholder and a bot
+# candidate built on an older inhouse commit are rebuilt; anything else on
+# the branch was edited by hand.
 rebuild=false
 git update-ref -d "refs/upstream-sync/candidates/$branch"
-if [[ -n "$existing" && "$existing" != "$release" ]]; then
+if [[ "$existing" == "$release" ]]; then
+  rebuild=true
+elif [[ -n "$existing" ]]; then
   git fetch --no-tags "$remote" "+$remote_ref:refs/upstream-sync/candidates/$branch"
   parents="$(git show -s --format=%P "$existing")"
   if [[ "$parents" != "$base $release" ]]; then
@@ -242,6 +239,7 @@ if ! upstream_candidate_clean "$base" "$release" HEAD; then
       gh pr edit "$number" -R "$repo" --title "Merge upstream $tag (conflicts)" --body "$conflict_body"
     fi
     close_superseded "$number"
+    echo "Conflict: $tag requires manual review."
   fi
   exit 0
 fi

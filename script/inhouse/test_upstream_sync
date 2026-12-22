@@ -55,6 +55,7 @@ elif [[ "$1 $2" == 'pr list' && " $* " == *' --state open '* ]]; then
   cat "$rt/open-prs" 2>/dev/null || echo '[]'
 elif [[ "$1 $2" == 'pr list' ]]; then
   fork_pr='{"number":9,"state":"CLOSED","headRefOid":"'"$(cat "$rt/release-sha")"'","isCrossRepository":true,"author":{"is_bot":false}}'
+  if [[ -f "$rt/closed-conflict" ]]; then fork_pr="$fork_pr,$(cat "$rt/closed-conflict")"; fi
   if [[ ! -f "$rt/branch" ]]; then echo "[$fork_pr]"; else echo '[{"number":7,"state":"OPEN","headRefOid":"","isCrossRepository":false,"author":{"is_bot":true}},'"$fork_pr]"; fi
 elif [[ "$1 $2" == 'pr create' ]]; then
   echo created >> "$rt/created"
@@ -201,4 +202,43 @@ git push -q "$tmp/fork" HEAD:inhouse
 git checkout -q inhouse
 bash script/inhouse/upstream_sync | grep -q 'has manual changes'
 test "$(git --git-dir="$tmp/fork" rev-parse refs/heads/sync/v20.0.0)" = "$resolved"
-echo 'PASS: inherited whitespace, one PR per release, superseded PRs closed, idempotent rerun, strict protection, required CI without lint gate, concurrent base rebuild, merge/tag retry, conflict draft, hand-resolved branch kept'
+# A conflict placeholder is retried on each new inhouse commit.
+git checkout -q --detach "$root"
+echo conflict21 > same
+git commit -qam conflict21
+git tag v21.0.0
+git push -q "$tmp/upstream" v21.0.0
+git checkout -q inhouse
+rm -f "$tmp/branch" "$tmp/draft" "$tmp/created"
+printf 'v21.0.0\n' > "$tmp/latest"
+git rev-parse v21.0.0 > "$tmp/release-sha"
+bash script/inhouse/upstream_sync | grep -q 'Conflict: v21.0.0'
+test "$(git --git-dir="$tmp/fork" rev-parse refs/heads/sync/v21.0.0)" = "$(git rev-parse v21.0.0)"
+bash script/inhouse/upstream_sync | grep -q 'Conflict: v21.0.0'
+test "$(wc -l < "$tmp/created")" -eq 1
+git switch -q --detach "$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
+echo conflict21 > same
+git commit -qam 'Adopt the upstream value'
+git push -q "$tmp/fork" HEAD:inhouse
+fixed_base="$(git rev-parse HEAD)"
+git checkout -q inhouse
+bash script/inhouse/upstream_sync
+test "$(git --git-dir="$tmp/fork" show -s --format=%P refs/heads/sync/v21.0.0)" = "$fixed_base $(git rev-parse v21.0.0)"
+test "$(wc -l < "$tmp/created")" -eq 1
+# A closed conflict PR rejects the tag only on the base it was found on.
+git checkout -q --detach "$root"
+echo conflict22 > same
+git commit -qam conflict22
+git tag v22.0.0
+git push -q "$tmp/upstream" v22.0.0
+git checkout -q inhouse
+rm -f "$tmp/branch" "$tmp/draft"
+printf 'v22.0.0\n' > "$tmp/latest"
+current="$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
+closed_row() { jq -nc --arg head "$(git rev-parse v22.0.0)" --arg body "Conflict found on inhouse $1." '{number:8,state:"CLOSED",headRefOid:$head,body:$body,isCrossRepository:false,author:{is_bot:true}}'; }
+closed_row "$current" > "$tmp/closed-conflict"
+bash script/inhouse/upstream_sync | grep -q 'A closed PR already rejected v22.0.0'
+closed_row "$fixed_base~1" > "$tmp/closed-conflict"
+bash script/inhouse/upstream_sync | grep -q 'Conflict: v22.0.0'
+rm -f "$tmp/closed-conflict"
+echo 'PASS: inherited whitespace, one PR per release, superseded PRs closed, idempotent rerun, strict protection, required CI without lint gate, concurrent base rebuild, merge/tag retry, conflict draft, hand-resolved branch kept, conflict placeholder retried, closed conflict PR tied to its base'
