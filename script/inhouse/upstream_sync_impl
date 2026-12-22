@@ -7,6 +7,12 @@ cd "$scripts/../.."
 source "$scripts/upstream_eligibility"
 remote="https://github.com/$repo.git"
 git_auth=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential')
+sync_app=app/dyu-openproject-release-sync
+sync_identity='OpenProject upstream sync'
+gated_workflows=(
+  "Migrations without optional extensions" "Frontend test suite" "BlockNote extensions / Tests"
+  "Hocuspocus / Tests" "In-house dependency review" "In-house lint baseline"
+)
 
 if [[ "${1:-}" != "" && "$1" != --dry-run ]] || (( $# > 1 )); then
   echo "Usage: $0 [--dry-run]" >&2
@@ -52,7 +58,7 @@ check_candidate_whitespace() {
 }
 
 auto_merge_allowed() {
-  local base="$1" sha="$2" protection runs path scan=false frontend=false
+  local base="$1" sha="$2" protection runs required missing
   if ! protection="$(gh api "repos/$repo/branches/inhouse/protection")" ||
      ! jq -e '
        .enforce_admins.enabled == true and .required_status_checks.strict == true and
@@ -65,26 +71,17 @@ auto_merge_allowed() {
     echo "Auto-merge withheld: pull request workflows could not be verified."
     return 1
   fi
-  git diff --no-renames --name-only -z "$base" "$sha" > "$run/paths" || return
-  while IFS= read -r -d '' path; do
-    case "$path" in
-      Gemfile.lock|*/Gemfile.lock|package-lock.json|*/package-lock.json|npm-shrinkwrap.json|*/npm-shrinkwrap.json|yarn.lock|*/yarn.lock|pnpm-lock.yaml|*/pnpm-lock.yaml|osv-scanner.toml|*/osv-scanner.toml|.github/workflows/inhouse-dependency-review.yml)
-        scan=true ;;
-    esac
-    case "/$path" in
-      */frontend/*.ts|*/frontend/*.tsx|*/frontend/*.js|*/frontend/*.mjs|*/frontend/*.json|/COPYRIGHT_short|/.github/workflows/test-frontend-unit.yml)
-        frontend=true ;;
-    esac
-  done < "$run/paths"
-  if ! jq -e --arg sha "$sha" --argjson scan "$scan" --argjson frontend "$frontend" '
+  if ! required="$(python3 "$scripts/workflow_triggers.py" "$base" "$sha" "${gated_workflows[@]}")"; then
+    echo "Auto-merge withheld: the applicable pull request workflows could not be determined."
+    return 1
+  fi
+  missing="$(jq -r --arg sha "$sha" --arg required "$required" '
     .workflow_runs as $runs |
-    def passed($name):
-      ($runs | map(select(.name == $name and .head_sha == $sha)) | first | .conclusion) == "success";
-    passed("Migrations without optional extensions") and
-    (($scan | not) or passed("In-house dependency review")) and
-    (($frontend | not) or passed("Frontend test suite"))
-  ' <<< "$runs" >/dev/null; then
-    echo "Auto-merge withheld: an applicable migration, frontend, or dependency workflow has not succeeded."
+    $required | split("\n")[] | select(. != "") | . as $name |
+    select(($runs | map(select(.name == $name and .head_sha == $sha)) | first | .conclusion) != "success")
+  ' <<< "$runs" 2>&1)" || missing="$required"
+  if [[ -n "$missing" ]]; then
+    echo "Auto-merge withheld: missing, pending or failed: ${missing//$'\n'/, }."
     return 1
   fi
 }
@@ -140,7 +137,7 @@ branch="sync/$tag"
 remote_ref="refs/heads/$branch"
 # Only the sync app's own PRs count; a fork can open a PR from a branch with the same name.
 rows="$(gh pr list -R "$repo" --base inhouse --head "$branch" --state all --json number,state,headRefOid,body,isCrossRepository,author |
-  jq 'map(select(.isCrossRepository == false and .author.is_bot == true))')"
+  jq --arg app "$sync_app" 'map(select(.isCrossRepository == false and .author.login == $app))')"
 number="$(jq -r 'map(select(.state == "OPEN")) | first | .number // empty' <<< "$rows")"
 existing="$(git ls-remote "$remote" "$remote_ref")"
 existing="${existing%%$'\t'*}"
@@ -164,14 +161,36 @@ create_pr() {
   echo "${url##*/}"
 }
 
+# An untouched sync head is the release commit (conflict placeholder) or a
+# clean merge of it made by the sync identity. Anything else may hold manual work.
+untouched_sync_head() {
+  local ref="$1" head="$2" stale_tag stale_release parents
+  stale_tag="${ref#sync/}"
+  stale_tag="${stale_tag%%-*}"
+  git fetch -q --no-tags "$remote" "+refs/heads/$ref:refs/upstream-sync/stale" < /dev/null || return 1
+  [[ "$(git rev-parse refs/upstream-sync/stale)" == "$head" ]] || return 1
+  git fetch -q --no-tags https://github.com/opf/openproject.git "refs/tags/$stale_tag" < /dev/null || return 1
+  stale_release="$(git rev-parse 'FETCH_HEAD^{commit}')" || return 1
+  [[ "$head" == "$stale_release" ]] && return 0
+  parents="$(git show -s --format=%P "$head")"
+  [[ "$parents" =~ ^[0-9a-f]{40}\ $stale_release$ ]] || return 1
+  [[ "$(git show -s --format='%an|%cn' "$head")" == "$sync_identity|$sync_identity" ]] || return 1
+  upstream_candidate_clean "${parents%% *}" "$stale_release" "$head"
+}
+
 close_superseded() {
-  local current="$1" stale
-  gh pr list -R "$repo" --base inhouse --state open --limit 100 --json number,headRefName,isCrossRepository,author |
-    jq -r --argjson current "$current" '.[] | select(
-      .number != $current and .isCrossRepository == false and .author.is_bot == true and
-      (.headRefName | test("^sync/v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9a-f]{12})?$"))) | .number' |
-    while read -r stale; do
-      gh pr close "$stale" -R "$repo" --comment "Superseded by #$current, the current upstream release sync."
+  local current="$1" stale ref head
+  gh pr list -R "$repo" --base inhouse --state open --limit 100 --json number,headRefName,headRefOid,isCrossRepository,author |
+    jq -r --argjson current "$current" --arg app "$sync_app" '.[] | select(
+      .number != $current and .isCrossRepository == false and .author.login == $app and
+      (.headRefName | test("^sync/v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9a-f]{12})?$"))) |
+      "\(.number) \(.headRefName) \(.headRefOid)"' |
+    while read -r stale ref head; do
+      if untouched_sync_head "$ref" "$head"; then
+        gh pr close "$stale" -R "$repo" --comment "Superseded by #$current, the current upstream release sync." < /dev/null
+      else
+        echo "Leaving #$stale open: its head may contain manual changes."
+      fi
     done
 }
 

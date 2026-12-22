@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lint_baseline  # noqa: E402
+import workflow_triggers  # noqa: E402
+
+SCRIPT = Path(__file__).resolve().parent / "lint_baseline.py"
+RUBOCOP_RAW = "lib/a.rb:3:9: R: Metrics/AbcSize: Too high."
+TYPO_RAW = json.dumps({
+    "message": "`mis` should be `miss`, `mist`",
+    "location": {"path": "docs/a.md", "range": {"start": {"line": 2, "column": 5}, "end": {"line": 2, "column": 8}}},
+    "suggestions": [{"text": t, "range": {"start": {"line": 2, "column": 5}, "end": {"line": 2, "column": 8}}}
+                    for t in ("miss", "mist")],
+}, separators=(",", ":"))
+YAML_RAW = "docs/a.yml:3:101: [error] trailing spaces (trailing-spaces)"
+
+
+def sh(*args, cwd=None):
+    subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+
+
+def repo(path, files):
+    sh("git", "init", "-q", str(path))
+    for name, content in files.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(content)
+    sh("git", "add", ".", cwd=path)
+    sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", cwd=path)
+
+
+def fake(path, stdout, code=0):
+    path.write_text(f"#!/bin/sh\ncat <<'EOF'\n{stdout}\nEOF\nexit {code}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def verify(tmp, diagnostics, **commands):
+    (tmp / "d.json").write_text(json.dumps(diagnostics))
+    args = [sys.executable, str(SCRIPT), "verify", "--diagnostics", str(tmp / "d.json"),
+            "--candidate", str(tmp / "candidate"), "--release", str(tmp / "release")]
+    for tool, command in commands.items():
+        args += [f"--{tool}", command]
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+def expect_blocked(result, reason):
+    assert result.returncode != 0 and "Blocked" in result.stderr, (reason, result.stdout, result.stderr)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        upstream = {"lib/a.rb": "upstream\n", "docs/a.md": "a mis\n", "docs/a.yml": "a: b \n"}
+        repo(tmp / "release", upstream)
+        repo(tmp / "candidate", upstream)
+        rubocop = fake(tmp / "rubocop", json.dumps({"diagnostics": [{"original_output": RUBOCOP_RAW}]}), 1)
+        typos_out = json.dumps({"type": "typo", "path": "./docs/a.md", "line_num": 2, "byte_offset": 4,
+                                "typo": "mis", "corrections": ["miss", "mist"]})
+        typos = fake(tmp / "typos", typos_out, 2)
+        yamllint = fake(tmp / "yamllint", YAML_RAW, 1)
+        everything = {"rubocop": [RUBOCOP_RAW], "typos": [TYPO_RAW], "yamllint": [YAML_RAW]}
+
+        result = verify(tmp, everything, rubocop=rubocop, typos=typos, yamllint=yamllint)
+        assert result.returncode == 0, result.stderr
+
+        new = {"rubocop": [RUBOCOP_RAW, "lib/a.rb:9:1: C: Style/Foo: New."]}
+        expect_blocked(verify(tmp, new, rubocop=rubocop), "new diagnostic on the candidate")
+
+        moved = {"yamllint": ["docs/a.yml:4:1: [error] trailing spaces (trailing-spaces)"]}
+        expect_blocked(verify(tmp, moved, yamllint=yamllint), "same rule at another location")
+
+        crashed = fake(tmp / "crashed", "", 2)
+        expect_blocked(verify(tmp, {"rubocop": [RUBOCOP_RAW]}, rubocop=crashed), "baseline tool failure")
+        expect_blocked(verify(tmp, {"rubocop": [RUBOCOP_RAW]}), "no baseline command")
+
+        (tmp / "candidate/lib/a.rb").write_text("fork edit\n")
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "fork", cwd=tmp / "candidate")
+        expect_blocked(verify(tmp, {"rubocop": [RUBOCOP_RAW]}, rubocop=rubocop), "fork-changed blob")
+
+    log = "\n".join([
+        "2026-12-21T19:30:16.098Z ##[warning][rubocop] reported by reviewdog 🐶",
+        "2026-12-21T19:30:16.098Z Too high.",
+        "2026-12-21T19:30:16.098Z Raw Output:",
+        f"2026-12-21T19:30:16.098Z {RUBOCOP_RAW}",
+        f"2026-12-21T19:30:16.099Z {lint_baseline.FOUND} with severity greater than or equal to the given level: any",
+    ])
+    assert lint_baseline.parse_log("rubocop", log) == [RUBOCOP_RAW]
+    for broken, reason in (
+        (log.replace(lint_baseline.FOUND, "done"), "failed for a reason other than findings"),
+        (log.replace("Raw Output:", "Output:"), "finding without raw output"),
+        (log.replace("[rubocop] reported", "[other] reported"), "no finding for this tool"),
+    ):
+        try:
+            lint_baseline.parse_log("rubocop", broken)
+        except lint_baseline.Unattributed:
+            continue
+        raise AssertionError(reason)
+
+    sel = workflow_triggers.selected
+    assert sel("Gemfile.lock", ["**/Gemfile.lock"]) and sel("modules/x/Gemfile.lock", ["**/Gemfile.lock"])
+    assert sel("frontend/src/a.ts", ["**/frontend/**/*.ts"]) and not sel("frontend/a.tsx.map", ["**/frontend/**/*.ts"])
+    assert sel("modules/x/config/locales/en.yml", ["modules/*/config/locales/en.yml"])
+    assert not sel("modules/x/y/config/locales/en.yml", ["modules/*/config/locales/en.yml"])
+    assert not sel("docs/api/apiv3/tags/oauth.yml", ["docs/api/apiv3"])
+    assert not sel("docs/a.md", ["docs/**", "!docs/a.md"])
+    on = {"pull_request": {"paths-ignore": ["docs/**"]}}
+    assert not workflow_triggers.triggered(on, ["docs/a.md"]) and workflow_triggers.triggered(on, ["docs/a.md", "a.rb"])
+    assert not workflow_triggers.triggered({"pull_request": {"branches": ["dev"]}}, ["a.rb"])
+    try:
+        workflow_triggers.selected("a", ["a?"])
+        raise AssertionError("unsupported pattern accepted")
+    except ValueError:
+        pass
+    print("PASS: reproduced findings, new finding, moved finding, tool failure, missing tool, "
+          "fork-changed blob, log attribution, trigger filters")
+
+
+if __name__ == "__main__":
+    os.environ.pop("GITHUB_OUTPUT", None)
+    main()

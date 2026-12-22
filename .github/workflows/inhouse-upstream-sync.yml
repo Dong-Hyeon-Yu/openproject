@@ -6,7 +6,10 @@ on:
   workflow_run:
     workflows:
       - In-house spec bundle
+      - In-house lint baseline
       - Frontend test suite
+      - BlockNote extensions / Tests
+      - Hocuspocus / Tests
       - Migrations without optional extensions
       - In-house dependency review
     types: [completed]
@@ -43,10 +46,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           gh pr list -R "$REPO" --base inhouse --state open --json headRefName,headRefOid,isCrossRepository,author \
-            --jq '.[] | select(.isCrossRepository == false and .author.is_bot and (.headRefName | test("^sync/v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | .headRefOid' |
+            --jq '.[] | select(.isCrossRepository == false and .author.login == "app/dyu-openproject-release-sync" and (.headRefName | test("^sync/v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | .headRefOid' |
           while read -r sha; do
             gh api "repos/$REPO/actions/runs?event=pull_request&head_sha=$sha&per_page=100" \
-              --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "failure" and .run_attempt == 1) | "\(.id) \(.name)"' |
+              --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "failure" and .run_attempt == 1 and (.name | IN("RuboCop", "Typos", "Yamllint") | not)) | "\(.id) \(.name)"' |
             while read -r id name; do
               echo "Re-running failed jobs of $name ($id) once."
               gh run rerun "$id" -R "$REPO" --failed

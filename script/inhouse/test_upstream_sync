@@ -15,7 +15,12 @@ git config --global url."file://$tmp/fork".insteadOf https://github.com/Dong-Hye
 git config --global url."file://$tmp/upstream".insteadOf https://github.com/opf/openproject.git
 cd "$tmp/work"
 mkdir -p script/inhouse
-cp "$source_dir"/{upstream_sync,upstream_sync_impl,upstream_eligibility,upstream_merge} script/inhouse/
+cp "$source_dir"/{upstream_sync,upstream_sync_impl,upstream_eligibility,upstream_merge,workflow_triggers.py} script/inhouse/
+mkdir -p .github/workflows
+for workflow in migrate-without-optional-extensions test-frontend-unit blocknote-extensions-test hocuspocus-test \
+    inhouse-dependency-review inhouse-lint-baseline; do
+  cp "$source_dir/../../.github/workflows/$workflow.yml" .github/workflows/
+done
 cat > script/inhouse/upstream_agent.py <<'PY'
 import os
 from pathlib import Path
@@ -31,9 +36,10 @@ git push -q "$tmp/fork" inhouse
 git checkout -q --detach "$root"
 printf 'upstream  \n' > new
 printf '{}\n' > package-lock.json
-mkdir frontend
+mkdir -p frontend extensions/blocknote-extensions/src
 printf 'export {};\n' > frontend/new.ts
-git add new package-lock.json frontend/new.ts
+printf 'export {};\n' > extensions/blocknote-extensions/src/new.ts
+git add new package-lock.json frontend/new.ts extensions/blocknote-extensions/src/new.ts
 git commit -qm release
 git tag v19.0.0
 git push -q "$tmp/upstream" v19.0.0
@@ -50,13 +56,15 @@ elif [[ "$1 $2" == 'api repos/Dong-Hyeon-Yu/openproject/branches/inhouse/protect
 elif [[ "$1" == api && "$2" == repos/Dong-Hyeon-Yu/openproject/actions/runs?* ]]; then
   query="${2#*head_sha=}"
   sha="${query%%&*}"
-  jq -n --arg sha "$sha" --arg rubocop "$(cat "$rt/lint")" --arg osv "$(cat "$rt/osv")" --arg migration "$(cat "$rt/migration")" --arg frontend "$(cat "$rt/frontend")"     '{workflow_runs:[{name:"RuboCop",conclusion:$rubocop},{name:"Migrations without optional extensions",conclusion:$migration},{name:"In-house dependency review",conclusion:$osv},{name:"Frontend test suite",conclusion:$frontend}] | map(. + {head_sha:$sha})}'
+  jq -n --arg sha "$sha" --arg baseline "$(cat "$rt/lint")" --arg osv "$(cat "$rt/osv")" --arg migration "$(cat "$rt/migration")" \
+    --arg frontend "$(cat "$rt/frontend")" --arg blocknote "$(cat "$rt/blocknote")" \
+    '{workflow_runs:[{name:"RuboCop",conclusion:"failure"},{name:"In-house lint baseline",conclusion:$baseline},{name:"Migrations without optional extensions",conclusion:$migration},{name:"In-house dependency review",conclusion:$osv},{name:"Frontend test suite",conclusion:$frontend},{name:"BlockNote extensions / Tests",conclusion:$blocknote}] | map(select(.conclusion != "absent") | . + {head_sha:$sha})}'
 elif [[ "$1 $2" == 'pr list' && " $* " == *' --state open '* ]]; then
   cat "$rt/open-prs" 2>/dev/null || echo '[]'
 elif [[ "$1 $2" == 'pr list' ]]; then
   fork_pr='{"number":9,"state":"CLOSED","headRefOid":"'"$(cat "$rt/release-sha")"'","isCrossRepository":true,"author":{"is_bot":false}}'
   if [[ -f "$rt/closed-conflict" ]]; then fork_pr="$fork_pr,$(cat "$rt/closed-conflict")"; fi
-  if [[ ! -f "$rt/branch" ]]; then echo "[$fork_pr]"; else echo '[{"number":7,"state":"OPEN","headRefOid":"","isCrossRepository":false,"author":{"is_bot":true}},'"$fork_pr]"; fi
+  if [[ ! -f "$rt/branch" ]]; then echo "[$fork_pr]"; else echo '[{"number":7,"state":"OPEN","headRefOid":"","isCrossRepository":false,"author":{"is_bot":true,"login":"app/dyu-openproject-release-sync"}},'"$fork_pr]"; fi
 elif [[ "$1 $2" == 'pr create' ]]; then
   echo created >> "$rt/created"
   shift 2
@@ -116,14 +124,43 @@ printf 'failure\n' > "$tmp/lint"
 printf 'success\n' > "$tmp/osv"
 printf 'success\n' > "$tmp/migration"
 printf 'failure\n' > "$tmp/frontend"
+printf 'absent\n' > "$tmp/blocknote"
 printf '{}\n' > "$tmp/protection"
 printf '%s\n' '{"enforce_admins":{"enabled":true},"required_status_checks":{"strict":true,"checks":[{"context":"In-house spec bundle","app_id":15368}]}}' > "$tmp/strict"
 bash script/inhouse/upstream_sync --dry-run
 test ! -f "$tmp/branch"
-printf '%s\n' '[{"number":5,"headRefName":"sync/v19.0.0-0123456789ab","isCrossRepository":false,"author":{"is_bot":true}},{"number":6,"headRefName":"feature","isCrossRepository":false,"author":{"is_bot":false}},{"number":7,"headRefName":"sync/v19.0.0","isCrossRepository":false,"author":{"is_bot":true}}]' > "$tmp/open-prs"
-bash script/inhouse/upstream_sync
+# Older sync PRs: #5 is an untouched bot merge, #3 and #2 bot PRs with manual
+# changes on top of or inside the merge, #4 another bot's PR.
+legacy() {
+  git switch -q --detach "$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
+  GIT_AUTHOR_NAME='OpenProject upstream sync' GIT_COMMITTER_NAME='OpenProject upstream sync' \
+    git merge -q --no-ff --no-edit v19.0.0
+  if [[ "$2" == manual ]]; then echo manual >> new; git commit -qam 'Manual fix'; fi
+  if [[ "$2" == amended ]]; then
+    echo manual >> new
+    GIT_AUTHOR_NAME='OpenProject upstream sync' GIT_COMMITTER_NAME='OpenProject upstream sync' \
+      git commit -q --amend --no-edit -a
+  fi
+  git push -q "$tmp/fork" "HEAD:refs/heads/$1"
+  git checkout -q inhouse
+  git --git-dir="$tmp/fork" rev-parse "refs/heads/$1"
+}
+pristine="$(legacy sync/v19.0.0-0123456789ab clean)"
+manual="$(legacy sync/v19.0.0-bbbbbbbbbbbb manual)"
+other="$(legacy sync/v19.0.0-cccccccccccc clean)"
+amended="$(legacy sync/v19.0.0-dddddddddddd amended)"
+jq -n --arg pristine "$pristine" --arg manual "$manual" --arg other "$other" --arg amended "$amended" '[
+  {number:2,headRefName:"sync/v19.0.0-dddddddddddd",headRefOid:$amended,isCrossRepository:false,author:{is_bot:true,login:"app/dyu-openproject-release-sync"}},
+  {number:5,headRefName:"sync/v19.0.0-0123456789ab",headRefOid:$pristine,isCrossRepository:false,author:{is_bot:true,login:"app/dyu-openproject-release-sync"}},
+  {number:3,headRefName:"sync/v19.0.0-bbbbbbbbbbbb",headRefOid:$manual,isCrossRepository:false,author:{is_bot:true,login:"app/dyu-openproject-release-sync"}},
+  {number:4,headRefName:"sync/v19.0.0-cccccccccccc",headRefOid:$other,isCrossRepository:false,author:{is_bot:true,login:"app/other-bot"}},
+  {number:6,headRefName:"feature",headRefOid:$other,isCrossRepository:false,author:{is_bot:false,login:"someone"}},
+  {number:7,headRefName:"sync/v19.0.0",headRefOid:"",isCrossRepository:false,author:{is_bot:true,login:"app/dyu-openproject-release-sync"}}]' > "$tmp/open-prs"
+bash script/inhouse/upstream_sync > "$tmp/out"
 test "$(cat "$tmp/branch")" = sync/v19.0.0
 test "$(cat "$tmp/closed")" = 5
+grep -q 'Leaving #3 open' "$tmp/out"
+grep -q 'Leaving #2 open' "$tmp/out"
 candidate="$(git --git-dir="$tmp/fork" rev-parse refs/heads/sync/v19.0.0)"
 bash script/inhouse/upstream_sync
 test "$(git --git-dir="$tmp/fork" rev-parse refs/heads/sync/v19.0.0)" = "$candidate"
@@ -146,6 +183,20 @@ printf 'success\n' > "$tmp/osv"
 bash script/inhouse/upstream_sync
 test ! -f "$tmp/merged"
 printf 'success\n' > "$tmp/frontend"
+blocked_by() {
+  bash script/inhouse/upstream_sync > "$tmp/out" 2>&1
+  grep -q "missing, pending or failed: .*$1" "$tmp/out"
+  test ! -f "$tmp/merged"
+}
+# RuboCop fails in every run here; only the lint baseline verdict counts.
+blocked_by 'In-house lint baseline'
+printf 'success\n' > "$tmp/lint"
+blocked_by 'BlockNote extensions / Tests'
+printf 'null\n' > "$tmp/blocknote"
+blocked_by 'BlockNote extensions / Tests'
+printf 'failure\n' > "$tmp/blocknote"
+blocked_by 'BlockNote extensions / Tests'
+printf 'success\n' > "$tmp/blocknote"
 base_before="$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
 touch "$tmp/advance-before-merge"
 if bash script/inhouse/upstream_sync; then exit 1; fi
@@ -235,10 +286,10 @@ git checkout -q inhouse
 rm -f "$tmp/branch" "$tmp/draft"
 printf 'v22.0.0\n' > "$tmp/latest"
 current="$(git --git-dir="$tmp/fork" rev-parse refs/heads/inhouse)"
-closed_row() { jq -nc --arg head "$(git rev-parse v22.0.0)" --arg body "Conflict found on inhouse $1." '{number:8,state:"CLOSED",headRefOid:$head,body:$body,isCrossRepository:false,author:{is_bot:true}}'; }
+closed_row() { jq -nc --arg head "$(git rev-parse v22.0.0)" --arg body "Conflict found on inhouse $1." '{number:8,state:"CLOSED",headRefOid:$head,body:$body,isCrossRepository:false,author:{is_bot:true,login:"app/dyu-openproject-release-sync"}}'; }
 closed_row "$current" > "$tmp/closed-conflict"
 bash script/inhouse/upstream_sync | grep -q 'A closed PR already rejected v22.0.0'
 closed_row "$fixed_base~1" > "$tmp/closed-conflict"
 bash script/inhouse/upstream_sync | grep -q 'Conflict: v22.0.0'
 rm -f "$tmp/closed-conflict"
-echo 'PASS: inherited whitespace, one PR per release, superseded PRs closed, idempotent rerun, strict protection, required CI without lint gate, concurrent base rebuild, merge/tag retry, conflict draft, hand-resolved branch kept, conflict placeholder retried, closed conflict PR tied to its base'
+echo 'PASS: inherited whitespace, one PR per release, only untouched sync-app PRs superseded, idempotent rerun, strict protection, lint baseline and BlockNote gates, concurrent base rebuild, merge/tag retry, conflict draft, hand-resolved branch kept, conflict placeholder retried, closed conflict PR tied to its base'
