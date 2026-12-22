@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lint_baseline  # noqa: E402
+import workflow_triggers  # noqa: E402
+
+SCRIPT = Path(__file__).resolve().parent / "lint_baseline.py"
+RUBOCOP_RAW = "lib/a.rb:3:9: R: Metrics/AbcSize: Too high."
+TYPO_RAW = json.dumps({
+    "message": "`qqx` should be `qqa`, `qqb`",
+    "location": {"path": "docs/a.md", "range": {"start": {"line": 2, "column": 5}, "end": {"line": 2, "column": 8}}},
+    "suggestions": [{"text": t, "range": {"start": {"line": 2, "column": 5}, "end": {"line": 2, "column": 8}}}
+                    for t in ("qqa", "qqb")],
+}, separators=(",", ":"))
+YAML_RAW = "docs/a.yml:3:101: [error] trailing spaces (trailing-spaces)"
+
+
+def sh(*args, cwd=None):
+    subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+
+
+def repo(path, files):
+    sh("git", "init", "-q", str(path))
+    for name, content in files.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(content)
+    sh("git", "add", ".", cwd=path)
+    sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", cwd=path)
+
+
+def fake(path, stdout, code=0, stderr="", summary=None):
+    path.write_text(
+        "#!/usr/bin/env python3\nimport json, sys\n"
+        f"summary = {summary!r}\n"
+        "if summary is not None and 'json' in sys.argv:\n"
+        "    print(json.dumps(summary))\n"
+        "else:\n"
+        f"    sys.stdout.write({stdout!r} + '\\n')\n"
+        f"sys.stderr.write({stderr!r})\n"
+        f"sys.exit({code})\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def rubocop_summary(*paths, offenses=1):
+    return {"files": [{"path": path} for path in paths],
+            "summary": {"inspected_file_count": len(paths), "offense_count": offenses}}
+
+
+def verify(tmp, diagnostics, **commands):
+    (tmp / "d.json").write_text(json.dumps(diagnostics))
+    args = [sys.executable, str(SCRIPT), "verify", "--diagnostics", str(tmp / "d.json"),
+            "--candidate", str(tmp / "candidate"), "--release", str(tmp / "release")]
+    for tool, command in commands.items():
+        args += [f"--{tool}", command]
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+def expect_blocked(result, reason):
+    assert result.returncode != 0 and "Blocked" in result.stderr, (reason, result.stdout, result.stderr)
+
+
+RUBOCOP_LOG = f"""##[group]Run reviewdog/action-rubocop@v2.22.0
+with:
+  reporter: github-pr-annotations
+##[endgroup]
+##[group] Running rubocop with reviewdog 🐶 ...
+time=2026-12-21T19:30:16.098Z level=INFO msg="reviewdog: fallback to use git command"
+##[warning][rubocop] reported by reviewdog 🐶
+Too high.
+
+Raw Output:
+{RUBOCOP_RAW}
+reviewdog: found at least one issue with severity greater than or equal to the given level: any
+##[error]Process completed with exit code 1.
+##[end-action id=__reviewdog_action-rubocop.__run;outcome=failure;conclusion=failure;duration_ms=196692]
+Post job cleanup.
+[command]/usr/bin/git version"""
+TYPOS_LOG = f"""##[group]Run set -o pipefail
+set -o pipefail
+  reviewdog -f=rdjsonl -name=typos -reporter=github-pr-annotations \\
+env:
+  REVIEWDOG_GITHUB_API_TOKEN: ***
+##[endgroup]
+time=2026-12-21T19:27:11.929Z level=INFO msg="reviewdog: fallback to use git command"
+reviewdog: found at least one issue with severity greater than or equal to the given level: any
+##[error][typos] reported by reviewdog 🐶
+`qqx` should be `qqa`, `qqb`
+
+Raw Output:
+{TYPO_RAW}
+##[error]Process completed with exit code 1.
+Post job cleanup."""
+YAMLLINT_LOG = f"""##[group] Running yamllint with reviewdog 🐶 ...
+yamllint 1.38.0
+time=2026-12-21T19:26:17.411Z level=INFO msg="reviewdog: fallback to use git command"
+reviewdog: found at least one issue with severity greater than or equal to the given level: any
+##[error][yamllint] reported by reviewdog 🐶
+[error] trailing spaces (trailing-spaces)
+
+Raw Output:
+{YAML_RAW}
+##[endgroup]
+Post job cleanup."""
+
+
+def blocked(function, *args):
+    try:
+        function(*args)
+    except lint_baseline.Unattributed:
+        return True
+    return False
+
+
+def stamped(text):
+    return "\n".join(f"2026-12-21T19:30:16.0980000Z {line}" for line in text.splitlines())
+
+
+def candidate_side():
+    assert lint_baseline.parse_log("rubocop", stamped(RUBOCOP_LOG)) == [RUBOCOP_RAW]
+    assert lint_baseline.parse_log("typos", stamped(TYPOS_LOG)) == [TYPO_RAW]
+    assert lint_baseline.parse_log("yamllint", stamped(YAMLLINT_LOG)) == [YAML_RAW]
+    finding_end = "reviewdog: found at least one issue"
+    cases = {
+        "inherited finding plus another failing lint step": RUBOCOP_LOG.replace(
+            "##[error]Process completed with exit code 1.",
+            "##[error] Another lint step failed: parser crashed\n##[error]Process completed with exit code 2."),
+        "inherited finding plus a crash reported after the step": RUBOCOP_LOG + "\n##[error]rubocop crashed",
+        "inherited finding plus tool stderr inside the step": RUBOCOP_LOG.replace(
+            finding_end, "An error occurred while Lint/Syntax cop was inspecting lib/a.rb.\n" + finding_end),
+        "inherited finding plus a configuration warning": TYPOS_LOG.replace(
+            "##[endgroup]\n", "##[endgroup]\n##[warning]typos.toml: unknown field `extend-foo`\n"),
+        "unexpected exit status": RUBOCOP_LOG.replace("exit code 1.", "exit code 3."),
+        "message and raw output disagree": YAMLLINT_LOG.replace("[error] trailing spaces (trailing-spaces)\n\n",
+                                                               "[error] line too long (line-length)\n\n"),
+        "finding without raw output": RUBOCOP_LOG.replace("Raw Output:", "Output:"),
+        "no reviewdog summary": RUBOCOP_LOG.replace(finding_end, "reviewdog: done"),
+        "finding of another tool": RUBOCOP_LOG.replace("[rubocop] reported", "[eslint] reported"),
+        "parser error from the typos to rdjsonl conversion": TYPOS_LOG.replace(
+            "Post job cleanup.", "jq: error (at <stdin>:3): Cannot index string with path\nPost job cleanup."),
+    }
+    for reason, log in cases.items():
+        tool = "typos" if log.startswith("##[group]Run set") else "yamllint" if "yamllint" in log[:40] else "rubocop"
+        assert blocked(lint_baseline.parse_log, tool, stamped(log)), reason
+
+    steps = [{"name": "Set up job", "conclusion": "success"}, {"name": "Checkout code", "conclusion": "success"},
+             {"name": "Run RuboCop", "conclusion": "failure"}, {"name": "Complete job", "conclusion": "success"}]
+    lint_baseline.check_steps("rubocop", steps, "Run RuboCop")
+    assert blocked(lint_baseline.check_steps, "rubocop", steps, "Run typos")
+    for broken in ({"name": "Checkout code", "conclusion": "failure"}, {"name": "Checkout code", "conclusion": "cancelled"}):
+        assert blocked(lint_baseline.check_steps, "rubocop", [broken if s["name"] == "Checkout code" else s for s in steps],
+                       "Run RuboCop")
+    root = Path(__file__).resolve().parents[2]
+    assert [lint_baseline.lint_step_name(t, root) for t in ("rubocop", "typos", "yamllint")] == \
+        ["Run RuboCop", "Run typos", "Run Yamllint"]
+
+
+def baseline_side():
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        upstream = {"lib/a.rb": "upstream\n", "docs/a.md": "a qqx\n", "docs/a.yml": "a: b \n"}
+        repo(tmp / "release", upstream)
+        repo(tmp / "candidate", upstream)
+        rdjson = json.dumps({"diagnostics": [{"original_output": RUBOCOP_RAW, "severity": "INFO"}]})
+        rubocop = fake(tmp / "rubocop", rdjson, summary=rubocop_summary("lib/a.rb"))
+        typos_out = json.dumps({"type": "typo", "path": "./docs/a.md", "line_num": 2, "byte_offset": 4,
+                                "typo": "qqx", "corrections": ["qqa", "qqb"]})
+        typos = fake(tmp / "typos", typos_out, 2)
+        yamllint = fake(tmp / "yamllint", YAML_RAW, 1)
+        everything = {"rubocop": [RUBOCOP_RAW], "typos": [TYPO_RAW], "yamllint": [YAML_RAW]}
+
+        result = verify(tmp, everything, rubocop=rubocop, typos=typos, yamllint=yamllint)
+        assert result.returncode == 0, result.stderr
+
+        only = {"rubocop": [RUBOCOP_RAW]}
+        cases = [
+            ("new diagnostic on the candidate", {"rubocop": [RUBOCOP_RAW, "lib/a.rb:9:1: C: Style/Foo: New."]},
+             {"rubocop": rubocop}),
+            ("same rule at another location", {"yamllint": ["docs/a.yml:4:1: [error] trailing spaces (trailing-spaces)"]},
+             {"yamllint": yamllint}),
+            ("baseline tool failure", only, {"rubocop": fake(tmp / "crashed", "", 2)}),
+            ("no baseline command", only, {}),
+            ("inherited finding plus an internal error on stderr, exit 1", only, {"rubocop": fake(
+                tmp / "r1", rdjson, 1, "internal parser error\n", rubocop_summary("lib/a.rb"))}),
+            ("inherited finding plus an internal error on stderr, exit 0", only, {"rubocop": fake(
+                tmp / "r2", rdjson, 0, "internal parser error\n", rubocop_summary("lib/a.rb"))}),
+            ("exit 1 without an error-level finding", only, {"rubocop": fake(
+                tmp / "r3", rdjson, 1, "", rubocop_summary("lib/a.rb"))}),
+            ("file not inspected", only, {"rubocop": fake(tmp / "r4", rdjson, 0, "", rubocop_summary())}),
+            ("incomplete diagnostics", only, {"rubocop": fake(
+                tmp / "r5", rdjson, 0, "", rubocop_summary("lib/a.rb", offenses=2))}),
+            ("invalid output", only, {"rubocop": fake(tmp / "r6", "{", 0, "", rubocop_summary("lib/a.rb"))}),
+            ("typos finding plus stderr", {"typos": [TYPO_RAW]}, {"typos": fake(tmp / "t1", typos_out, 2, "error: config\n")}),
+            ("typos finding plus an error record", {"typos": [TYPO_RAW]}, {"typos": fake(
+                tmp / "t2", typos_out + "\n" + json.dumps({"type": "error", "msg": "unreadable"}), 2)}),
+            ("typos finding with exit 0", {"typos": [TYPO_RAW]}, {"typos": fake(tmp / "t3", typos_out, 0)}),
+            ("yamllint finding plus an unparsable line", {"yamllint": [YAML_RAW]}, {"yamllint": fake(
+                tmp / "y1", YAML_RAW + "\nTraceback (most recent call last):", 1)}),
+            ("yamllint finding plus stderr", {"yamllint": [YAML_RAW]}, {"yamllint": fake(
+                tmp / "y2", YAML_RAW, 1, "invalid config: rules\n")}),
+        ]
+        for reason, diagnostics, commands in cases:
+            expect_blocked(verify(tmp, diagnostics, **commands), reason)
+
+        (tmp / "candidate/lib/a.rb").write_text("fork edit\n")
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "fork", cwd=tmp / "candidate")
+        expect_blocked(verify(tmp, only, rubocop=rubocop), "fork-changed blob")
+
+
+def main():
+    candidate_side()
+    baseline_side()
+    sel = workflow_triggers.selected
+    assert sel("Gemfile.lock", ["**/Gemfile.lock"]) and sel("modules/x/Gemfile.lock", ["**/Gemfile.lock"])
+    assert sel("frontend/src/a.ts", ["**/frontend/**/*.ts"]) and not sel("frontend/a.tsx.map", ["**/frontend/**/*.ts"])
+    assert sel("modules/x/config/locales/en.yml", ["modules/*/config/locales/en.yml"])
+    assert not sel("modules/x/y/config/locales/en.yml", ["modules/*/config/locales/en.yml"])
+    assert not sel("docs/api/apiv3/tags/oauth.yml", ["docs/api/apiv3"])
+    assert not sel("docs/a.md", ["docs/**", "!docs/a.md"])
+    on = {"pull_request": {"paths-ignore": ["docs/**"]}}
+    assert not workflow_triggers.triggered(on, ["docs/a.md"]) and workflow_triggers.triggered(on, ["docs/a.md", "a.rb"])
+    assert not workflow_triggers.triggered({"pull_request": {"branches": ["dev"]}}, ["a.rb"])
+    try:
+        workflow_triggers.selected("a", ["a?"])
+        raise AssertionError("unsupported pattern accepted")
+    except ValueError:
+        pass
+    print("PASS: real-shaped logs, findings mixed with execution failures (log and baseline), "
+          "step results, stderr and output checks, new/moved findings, fork-changed blob, trigger filters")
+
+
+if __name__ == "__main__":
+    os.environ.pop("GITHUB_OUTPUT", None)
+    main()
