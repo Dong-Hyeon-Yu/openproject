@@ -38,11 +38,12 @@ def repo(path, files):
 def fake(path, stdout, code=0, stderr="", summary=None):
     path.write_text(
         "#!/usr/bin/env python3\nimport json, sys\n"
-        f"sys.stdout.write({stdout!r} + '\\n')\n"
-        f"sys.stderr.write({stderr!r})\n"
         f"summary = {summary!r}\n"
-        "if summary is not None and '--out' in sys.argv:\n"
-        "    open(sys.argv[sys.argv.index('--out') + 1], 'w').write(json.dumps(summary))\n"
+        "if summary is not None and 'json' in sys.argv:\n"
+        "    print(json.dumps(summary))\n"
+        "else:\n"
+        f"    sys.stdout.write({stdout!r} + '\\n')\n"
+        f"sys.stderr.write({stderr!r})\n"
         f"sys.exit({code})\n")
     path.chmod(0o755)
     return str(path)

@@ -258,11 +258,12 @@ def run_tool(tool, command, args, cwd, ok_codes):
     return result.returncode, result.stdout
 
 
-def rubocop_baseline(command, paths, release, scratch):
-    summary_file = Path(scratch) / "rubocop-summary.json"
-    code, output = run_tool("rubocop", command, ["--format", "json", "--out", str(summary_file), *paths], release, (0, 1))
+def rubocop_baseline(command, paths, release):
+    code, output = run_tool("rubocop", command, paths, release, (0, 1))
     diagnostics = json.loads(output)["diagnostics"]
-    summary = json.loads(summary_file.read_text())
+    executable = shlex.split(command)[0]
+    _, report = run_tool("rubocop", executable, ["--format", "json", "--fail-level", "error", *paths], release, (0, 1))
+    summary = json.loads(report)
     inspected = sorted(item["path"] for item in summary["files"])
     if inspected != sorted(paths) or summary["summary"]["inspected_file_count"] != len(paths):
         raise Unattributed(f"rubocop: baseline inspected {inspected}, expected {sorted(paths)}")
@@ -335,7 +336,7 @@ def verify(args):
             if not commands.get(tool):
                 raise Unattributed(f"{tool}: no baseline command")
             if tool == "rubocop":
-                baseline = rubocop_baseline(commands[tool], paths, args.release, Path(args.diagnostics).parent)
+                baseline = rubocop_baseline(commands[tool], paths, args.release)
                 missing = [raw for raw in raws if raw not in baseline]
             elif tool == "typos":
                 baseline = typos_baseline(commands[tool], paths, args.release)
