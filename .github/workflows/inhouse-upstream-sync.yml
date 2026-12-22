@@ -24,16 +24,45 @@ permissions:
   contents: read
 
 concurrency:
-  group: inhouse-upstream-release-sync
+  group: ${{ github.event_name == 'workflow_run' && 'inhouse-upstream-release-dispatch' || 'inhouse-upstream-release-sync' }}
   cancel-in-progress: false
 
 jobs:
+  # CI completion is a read-only cache trigger. Dispatch the trusted default-branch
+  # workflow without passing any candidate data or exposing the sync credentials.
+  dispatch-after-ci:
+    if: >-
+      github.repository == 'Dong-Hyeon-Yu/openproject' && github.ref == 'refs/heads/inhouse' &&
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'sync/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Dispatch only for the exact current sync-app PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          [[ "$EVENT_BRANCH" =~ ^sync/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          [[ "$EVENT_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          prs="$(gh pr list -R "$REPO" --base inhouse --state open --limit 100 --json headRefName,headRefOid,isCrossRepository,author)"
+          if jq -e --arg branch "$EVENT_BRANCH" --arg sha "$EVENT_SHA" \
+            'any(.[]; .isCrossRepository == false and .author.login == "app/dyu-openproject-release-sync" and .headRefName == $branch and .headRefOid == $sha)' \
+            <<< "$prs" >/dev/null; then
+            gh workflow run inhouse-upstream-sync.yml -R "$REPO" --ref inhouse -f dry_run=false
+          fi
+
   # Holds no secrets: the token that may re-run jobs never meets the sync credentials.
   rerun-failed-checks:
     if: >-
       github.repository == 'Dong-Hyeon-Yu/openproject' && github.ref == 'refs/heads/inhouse' &&
-      !(github.event_name == 'workflow_dispatch' && inputs.dry_run) &&
-      (github.event_name != 'workflow_run' || startsWith(github.event.workflow_run.head_branch, 'sync/v'))
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -59,7 +88,7 @@ jobs:
   sync:
     if: >-
       github.repository == 'Dong-Hyeon-Yu/openproject' && github.ref == 'refs/heads/inhouse' &&
-      (github.event_name != 'workflow_run' || startsWith(github.event.workflow_run.head_branch, 'sync/v'))
+      github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
