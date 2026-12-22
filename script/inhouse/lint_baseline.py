@@ -344,7 +344,9 @@ def verify(args):
                 baseline = yamllint_baseline(commands[tool], paths, args.release)
                 missing = [raw for raw in raws if raw not in baseline]
             if missing:
-                raise Unattributed(f"{tool}: not reproduced on the release tag:\n" + "\n".join(missing))
+                found = sorted(json.dumps(b) if isinstance(b, dict) else b for b in baseline)
+                raise Unattributed(f"{tool}: not reproduced on the release tag:\n" + "\n".join(missing)
+                                   + "\nRelease tag findings:\n" + ("\n".join(found[:50]) or "(none)"))
             print(f"{tool}: all {len(raws)} finding(s) reproduced on unchanged upstream files")
     except (Unattributed, ValueError, KeyError, TypeError, OSError) as error:
         sys.exit(f"Blocked: {error}")
