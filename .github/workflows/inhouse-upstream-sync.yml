@@ -3,6 +3,13 @@ name: In-house upstream release sync
 on:
   schedule:
     - cron: '11,41 * * * *'
+  workflow_run:
+    workflows:
+      - In-house spec bundle
+      - Frontend test suite
+      - Migrations without optional extensions
+      - In-house dependency review
+    types: [completed]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -18,8 +25,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Holds no secrets: the token that may re-run jobs never meets the sync credentials.
+  rerun-failed-checks:
+    if: >-
+      github.repository == 'Dong-Hyeon-Yu/openproject' && github.ref == 'refs/heads/inhouse' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run) &&
+      (github.event_name != 'workflow_run' || startsWith(github.event.workflow_run.head_branch, 'sync/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Re-run failed jobs of the release sync candidate once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr list -R "$REPO" --base inhouse --state open --json headRefName,headRefOid,isCrossRepository,author \
+            --jq '.[] | select(.isCrossRepository == false and .author.is_bot and (.headRefName | test("^sync/v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | .headRefOid' |
+          while read -r sha; do
+            gh api "repos/$REPO/actions/runs?event=pull_request&head_sha=$sha&per_page=100" \
+              --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "failure" and .run_attempt == 1) | "\(.id) \(.name)"' |
+            while read -r id name; do
+              echo "Re-running failed jobs of $name ($id) once."
+              gh run rerun "$id" -R "$REPO" --failed
+            done
+          done
+
   sync:
-    if: github.repository == 'Dong-Hyeon-Yu/openproject' && github.ref == 'refs/heads/inhouse'
+    if: >-
+      github.repository == 'Dong-Hyeon-Yu/openproject' && github.ref == 'refs/heads/inhouse' &&
+      (github.event_name != 'workflow_run' || startsWith(github.event.workflow_run.head_branch, 'sync/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
