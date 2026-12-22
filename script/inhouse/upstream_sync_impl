@@ -142,8 +142,6 @@ number="$(jq -r 'map(select(.state == "OPEN")) | first | .number // empty' <<< "
 existing="$(git ls-remote "$remote" "$remote_ref")"
 existing="${existing%%$'\t'*}"
 
-# A PR closed without merging rejects what it carried on this base: a merge
-# of this base and release, or a conflict placeholder found on this base.
 rejected_candidate() {
   local oid parents
   jq -e --arg release "$release" --arg marker "$conflict_marker" \
@@ -161,8 +159,6 @@ create_pr() {
   echo "${url##*/}"
 }
 
-# An untouched sync head is the release commit (conflict placeholder) or a
-# clean merge of it made by the sync identity. Anything else may hold manual work.
 untouched_sync_head() {
   local ref="$1" head="$2" stale_tag stale_release parents
   stale_tag="${ref#sync/}"
@@ -206,9 +202,6 @@ if [[ "$mode" == apply && ( -z "$number" || ! -f "$state/pending-tag-$tag" ) ]];
   echo "No prepared open PR for the current release and base; no changes made."
   exit 0
 fi
-# The branch is reused for the release. The conflict placeholder and a bot
-# candidate built on an older inhouse commit are rebuilt; anything else on
-# the branch was edited by hand.
 rebuild=false
 git update-ref -d "refs/upstream-sync/candidates/$branch"
 if [[ "$existing" == "$release" ]]; then

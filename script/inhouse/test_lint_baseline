@@ -14,10 +14,10 @@ import workflow_triggers  # noqa: E402
 SCRIPT = Path(__file__).resolve().parent / "lint_baseline.py"
 RUBOCOP_RAW = "lib/a.rb:3:9: R: Metrics/AbcSize: Too high."
 TYPO_RAW = json.dumps({
-    "message": "`mis` should be `miss`, `mist`",
+    "message": "`qqx` should be `qqa`, `qqb`",
     "location": {"path": "docs/a.md", "range": {"start": {"line": 2, "column": 5}, "end": {"line": 2, "column": 8}}},
     "suggestions": [{"text": t, "range": {"start": {"line": 2, "column": 5}, "end": {"line": 2, "column": 8}}}
-                    for t in ("miss", "mist")],
+                    for t in ("qqa", "qqb")],
 }, separators=(",", ":"))
 YAML_RAW = "docs/a.yml:3:101: [error] trailing spaces (trailing-spaces)"
 
@@ -57,12 +57,12 @@ def expect_blocked(result, reason):
 def main():
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        upstream = {"lib/a.rb": "upstream\n", "docs/a.md": "a mis\n", "docs/a.yml": "a: b \n"}
+        upstream = {"lib/a.rb": "upstream\n", "docs/a.md": "a qqx\n", "docs/a.yml": "a: b \n"}
         repo(tmp / "release", upstream)
         repo(tmp / "candidate", upstream)
         rubocop = fake(tmp / "rubocop", json.dumps({"diagnostics": [{"original_output": RUBOCOP_RAW}]}), 1)
         typos_out = json.dumps({"type": "typo", "path": "./docs/a.md", "line_num": 2, "byte_offset": 4,
-                                "typo": "mis", "corrections": ["miss", "mist"]})
+                                "typo": "qqx", "corrections": ["qqa", "qqb"]})
         typos = fake(tmp / "typos", typos_out, 2)
         yamllint = fake(tmp / "yamllint", YAML_RAW, 1)
         everything = {"rubocop": [RUBOCOP_RAW], "typos": [TYPO_RAW], "yamllint": [YAML_RAW]}

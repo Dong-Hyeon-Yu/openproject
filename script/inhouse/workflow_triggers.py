@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Print which of the named workflows a pull request into inhouse triggers.
-
-Usage: workflow_triggers.py BASE HEAD NAME...
-
-The workflow files are read from HEAD, as GitHub does for pull_request
-events. Only branch and path filters are evaluated; an unsupported filter
-pattern is an error, so a caller never treats an unknown trigger as absent.
-"""
 import re
 import subprocess
 import sys

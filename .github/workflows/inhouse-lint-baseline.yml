@@ -1,8 +1,5 @@
 name: In-house lint baseline
 
-# Release sync PRs only: a failed RuboCop, Typos or Yamllint run passes here
-# only if the release tag reproduces every finding on unchanged upstream files.
-# The lint-baseline-selftest label runs it on the v18.0.3 candidate of PR #50.
 on:
   pull_request:
     branches: [inhouse]

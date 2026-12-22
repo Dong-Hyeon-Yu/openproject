@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Attribute failed lint diagnostics on a release sync candidate to upstream.
-
-collect  wait for the candidate's RuboCop, Typos and Yamllint runs and write
-         every diagnostic that a failed run reported.
-setup    install the lint tools that the release tag's own workflows use.
-verify   pass only if each diagnostic is on a file whose blob equals the
-         release blob and the same tool reproduces it on the release tag.
-"""
 import argparse
 import hashlib
 import json
