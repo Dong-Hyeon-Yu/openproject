@@ -54,7 +54,8 @@ elif [[ "$1" == api && "$2" == repos/Dong-Hyeon-Yu/openproject/actions/runs?* ]]
 elif [[ "$1 $2" == 'pr list' && " $* " == *' --state open '* ]]; then
   cat "$rt/open-prs" 2>/dev/null || echo '[]'
 elif [[ "$1 $2" == 'pr list' ]]; then
-  if [[ ! -f "$rt/branch" ]]; then echo '[]'; else echo '[{"number":7,"state":"OPEN","headRefOid":""}]'; fi
+  fork_pr='{"number":9,"state":"CLOSED","headRefOid":"'"$(cat "$rt/release-sha")"'","isCrossRepository":true,"author":{"is_bot":false}}'
+  if [[ ! -f "$rt/branch" ]]; then echo "[$fork_pr]"; else echo '[{"number":7,"state":"OPEN","headRefOid":"","isCrossRepository":false,"author":{"is_bot":true}},'"$fork_pr]"; fi
 elif [[ "$1 $2" == 'pr create' ]]; then
   echo created >> "$rt/created"
   shift 2
@@ -108,6 +109,7 @@ fi
 SH
 chmod +x "$tmp/bin/gh"
 printf 'v19.0.0\n' > "$tmp/latest"
+git rev-parse v19.0.0 > "$tmp/release-sha"
 printf 'FAILURE\n' > "$tmp/ci"
 printf 'failure\n' > "$tmp/lint"
 printf 'success\n' > "$tmp/osv"

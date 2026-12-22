@@ -138,7 +138,9 @@ fi
 
 branch="sync/$tag"
 remote_ref="refs/heads/$branch"
-rows="$(gh pr list -R "$repo" --base inhouse --head "$branch" --state all --json number,state,headRefOid)"
+# Only the sync app's own PRs count; a fork can open a PR from a branch with the same name.
+rows="$(gh pr list -R "$repo" --base inhouse --head "$branch" --state all --json number,state,headRefOid,isCrossRepository,author |
+  jq 'map(select(.isCrossRepository == false and .author.is_bot == true))')"
 number="$(jq -r 'map(select(.state == "OPEN")) | first | .number // empty' <<< "$rows")"
 existing="$(git ls-remote "$remote" "$remote_ref")"
 existing="${existing%%$'\t'*}"
