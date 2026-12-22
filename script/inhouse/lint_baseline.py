@@ -38,24 +38,90 @@ def job_log(repo, job):
         return response.read().decode(errors="replace")
 
 
+LINT_STEPS = {
+    "rubocop": ("rubocop-core.yml", lambda step: step.get("uses", "").startswith("reviewdog/action-rubocop@")),
+    "typos": ("typos-core.yml", lambda step: "reviewdog -f=rdjsonl" in step.get("run", "")),
+    "yamllint": ("yamllint-core.yml", lambda step: step.get("uses", "").startswith("reviewdog/action-yamllint@")),
+}
+MARKER = re.compile(r"^##\[(error|warning|notice)\]")
+FINDING = re.compile(r"^##\[(?:error|warning)\]\[(\w+)\] reported by reviewdog 🐶$")
+EXIT = re.compile(r"^##\[error\]Process completed with exit code (\d+)\.$")
+INFO = re.compile(r'^time=\S+ level=INFO msg="[^"]*"$')
+SECTION = re.compile(r"^##\[(group|endgroup)\]")
+SECTION_END = re.compile(r"^(Post job cleanup\.|##\[end-action |Cleaning up orphan processes)")
+VERSION = {"yamllint": re.compile(r"^yamllint \d+\.\d+\.\d+$")}
+LOCATED = re.compile(r"^[^\s:][^:]*:\d+:\d+: ")
+
+
+def lint_step_name(tool, root="."):
+    name, matches = LINT_STEPS[tool]
+    document = yaml.safe_load((Path(root) / ".github/workflows" / name).read_text())
+    steps = [step for job in document["jobs"].values() for step in job.get("steps", []) if matches(step)]
+    if len(steps) != 1 or not steps[0].get("name"):
+        raise Unattributed(f"{tool}: cannot identify the reviewdog step in {name}")
+    return steps[0]["name"]
+
+
+def check_steps(tool, steps, lint_step):
+    failed = [step["name"] for step in steps if step["conclusion"] == "failure"]
+    if failed != [lint_step]:
+        raise Unattributed(f"{tool}: failed steps {failed}, expected only {lint_step!r}")
+    other = [step["name"] for step in steps if step["name"] != lint_step and step["conclusion"] not in ("success", "skipped")]
+    if other:
+        raise Unattributed(f"{tool}: steps did not complete: {other}")
+
+
+def finding_message_matches(tool, message, raw):
+    if tool == "typos":
+        item = json.loads(raw)
+        return item["message"] == message and isinstance(item["location"]["path"], str) and "range" in item["location"]
+    return bool(LOCATED.match(raw)) and raw.endswith(" " + message)
+
+
 def parse_log(tool, text):
     lines = [TIMESTAMP.sub("", ANSI.sub("", line)) for line in text.splitlines()]
-    if not any(FOUND in line for line in lines):
-        raise Unattributed(f"{tool}: the failed job has no reviewdog finding")
-    raws, header = [], f"[{tool}] reported by reviewdog"
-    for i, line in enumerate(lines):
-        if header not in line:
+    for line in lines:
+        if not MARKER.match(line):
             continue
-        rest = lines[i + 1:]
-        try:
-            j = next(k for k, value in enumerate(rest) if value == "Raw Output:")
-        except StopIteration:
-            raise Unattributed(f"{tool}: a finding has no raw output") from None
-        if any(header in value for value in rest[:j]) or j + 1 >= len(rest):
-            raise Unattributed(f"{tool}: a finding has no raw output")
-        raws.append(rest[j + 1])
-    if not raws:
-        raise Unattributed(f"{tool}: no findings could be read from the log")
+        finding, exit_code = FINDING.match(line), EXIT.match(line)
+        if (finding and finding.group(1) == tool) or (exit_code and exit_code.group(1) == "1"):
+            continue
+        raise Unattributed(f"{tool}: the job reported another problem: {line}")
+    first = next((i for i, line in enumerate(lines) if FINDING.match(line) or line.startswith(FOUND)), None)
+    if first is None:
+        raise Unattributed(f"{tool}: the failed job has no reviewdog finding")
+    start = max((i for i in range(first) if SECTION.match(lines[i])), default=None)
+    if start is None:
+        raise Unattributed(f"{tool}: cannot locate the reviewdog output")
+    raws, found, i = [], 0, start + 1
+    while i < len(lines) and not SECTION_END.match(lines[i]):
+        line = lines[i]
+        if FINDING.match(line):
+            try:
+                blank = lines.index("", i + 1)
+            except ValueError:
+                raise Unattributed(f"{tool}: incomplete finding at: {line}") from None
+            message = "\n".join(lines[i + 1:blank])
+            if blank + 2 >= len(lines) or lines[blank + 1] != "Raw Output:":
+                raise Unattributed(f"{tool}: incomplete finding at: {line}")
+            raw = lines[blank + 2]
+            try:
+                matched = message and finding_message_matches(tool, message, raw)
+            except (ValueError, KeyError, TypeError):
+                matched = False
+            if not matched:
+                raise Unattributed(f"{tool}: finding and raw output disagree: {raw}")
+            raws.append(raw)
+            i = blank + 3
+            continue
+        if line.startswith(FOUND):
+            found += 1
+        elif not (INFO.match(line) or EXIT.match(line) or SECTION.match(line)
+                  or (tool in VERSION and VERSION[tool].match(line))):
+            raise Unattributed(f"{tool}: unexpected output in the lint step: {line}")
+        i += 1
+    if found != 1 or not raws:
+        raise Unattributed(f"{tool}: the reviewdog report is incomplete")
     return raws
 
 
@@ -91,10 +157,12 @@ def collect(args):
         tool = TOOLS[name]
         jobs = gh_json(f"repos/{args.repo}/actions/runs/{run['id']}/jobs")["jobs"]
         failed = [job for job in jobs if job["conclusion"] == "failure"]
-        if not failed:
-            sys.exit(f"{name}: failed without a failed job.")
+        if not failed or any(job["conclusion"] not in ("success", "failure", "skipped") for job in jobs):
+            sys.exit(f"{name}: unexpected job results.")
         try:
+            lint_step = lint_step_name(tool)
             for job in failed:
+                check_steps(tool, job["steps"], lint_step)
                 diagnostics.setdefault(tool, []).extend(parse_log(tool, job_log(args.repo, job["id"])))
         except Unattributed as error:
             sys.exit(str(error))
@@ -167,17 +235,62 @@ def setup(args):
         image = yaml.safe_load(meta.read_text())["runs"]["image"]
         if not image.startswith("docker://"):
             raise SystemExit("unsupported action-yamllint image")
+        image = image.removeprefix("docker://")
+        subprocess.check_call(["docker", "pull", "-q", image])
         release = Path(args.release).resolve()
-        print(f"yamllint=docker run --rm --entrypoint yamllint -v {release}:/w -w /w "
-              f"{image.removeprefix('docker://')} --format parsable", file=out)
+        print(f"yamllint=docker run --rm --pull never --entrypoint yamllint -v {release}:/w -w /w "
+              f"{image} --format parsable", file=out)
     out.close()
 
 
-def run_tool(command, files, cwd, ok_codes):
-    result = subprocess.run([*shlex.split(command), *files], cwd=cwd, capture_output=True, text=True)
+HARMLESS_STDERR = {"rubocop": [], "typos": [], "yamllint": []}
+PARSABLE = re.compile(r"^(?P<path>[^\s:][^:]*):\d+:\d+: \[(?P<level>error|warning)\] .+$")
+
+
+def run_tool(tool, command, args, cwd, ok_codes):
+    result = subprocess.run([*shlex.split(command), *args], cwd=cwd, capture_output=True, text=True)
     if result.returncode not in ok_codes:
-        raise Unattributed(f"baseline run failed ({result.returncode}): {result.stderr.strip()[:500]}")
-    return result.stdout
+        raise Unattributed(f"{tool}: baseline run failed ({result.returncode}): {result.stderr.strip()[:500]}")
+    noise = [line for line in result.stderr.splitlines()
+             if line.strip() and not any(re.search(p, line) for p in HARMLESS_STDERR[tool])]
+    if noise:
+        raise Unattributed(f"{tool}: baseline run reported on stderr: {noise[0][:300]}")
+    return result.returncode, result.stdout
+
+
+def rubocop_baseline(command, paths, release, scratch):
+    summary_file = Path(scratch) / "rubocop-summary.json"
+    code, output = run_tool("rubocop", command, ["--format", "json", "--out", str(summary_file), *paths], release, (0, 1))
+    diagnostics = json.loads(output)["diagnostics"]
+    summary = json.loads(summary_file.read_text())
+    inspected = sorted(item["path"] for item in summary["files"])
+    if inspected != sorted(paths) or summary["summary"]["inspected_file_count"] != len(paths):
+        raise Unattributed(f"rubocop: baseline inspected {inspected}, expected {sorted(paths)}")
+    if summary["summary"]["offense_count"] != len(diagnostics):
+        raise Unattributed("rubocop: baseline output is incomplete")
+    if (code == 1) != any(d["severity"] == "ERROR" for d in diagnostics):
+        raise Unattributed(f"rubocop: exit status {code} does not match its findings")
+    return {d["original_output"] for d in diagnostics}
+
+
+def typos_baseline(command, paths, release):
+    code, output = run_tool("typos", command, ["--format", "json", *paths], release, (0, 2))
+    found = typos_diagnostics(output)
+    if (code == 2) != bool(found):
+        raise Unattributed(f"typos: exit status {code} does not match its findings")
+    return found
+
+
+def yamllint_baseline(command, paths, release):
+    code, output = run_tool("yamllint", command, paths, release, (0, 1))
+    lines = [line for line in output.splitlines() if line]
+    for line in lines:
+        match = PARSABLE.match(line)
+        if not match or match.group("path") not in paths:
+            raise Unattributed(f"yamllint: unexpected baseline output: {line}")
+    if (code == 1) != any("[error]" in line for line in lines):
+        raise Unattributed(f"yamllint: exit status {code} does not match its findings")
+    return set(lines)
 
 
 def typos_diagnostics(output):
@@ -185,7 +298,7 @@ def typos_diagnostics(output):
     for line in output.splitlines():
         item = json.loads(line)
         if item.get("type") != "typo":
-            continue
+            raise Unattributed(f"typos: unexpected baseline output: {line[:300]}")
         start = {"line": item["line_num"], "column": item["byte_offset"] + 1}
         end = {"line": item["line_num"], "column": item["byte_offset"] + len(item["typo"]) + 1}
         span = {"start": start, "end": end}
@@ -222,19 +335,18 @@ def verify(args):
             if not commands.get(tool):
                 raise Unattributed(f"{tool}: no baseline command")
             if tool == "rubocop":
-                output = run_tool(commands[tool], paths, args.release, (0, 1))
-                baseline = {d["original_output"] for d in json.loads(output)["diagnostics"]}
+                baseline = rubocop_baseline(commands[tool], paths, args.release, Path(args.diagnostics).parent)
                 missing = [raw for raw in raws if raw not in baseline]
             elif tool == "typos":
-                baseline = typos_diagnostics(run_tool(commands[tool], ["--format", "json", *paths], args.release, (0, 2)))
+                baseline = typos_baseline(commands[tool], paths, args.release)
                 missing = [raw for raw in raws if json.loads(raw) not in baseline]
             else:
-                baseline = set(run_tool(commands[tool], paths, args.release, (0, 1)).splitlines())
+                baseline = yamllint_baseline(commands[tool], paths, args.release)
                 missing = [raw for raw in raws if raw not in baseline]
             if missing:
                 raise Unattributed(f"{tool}: not reproduced on the release tag:\n" + "\n".join(missing))
             print(f"{tool}: all {len(raws)} finding(s) reproduced on unchanged upstream files")
-    except (Unattributed, ValueError, KeyError) as error:
+    except (Unattributed, ValueError, KeyError, TypeError, OSError) as error:
         sys.exit(f"Blocked: {error}")
 
 
