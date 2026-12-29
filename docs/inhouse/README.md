@@ -9,7 +9,7 @@
 목록에 든 기능은 `EnterpriseToken.allows_to?`가 토큰 없이 `true`를 반환합니다.
 
 ```shell
-OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,placeholder_users,customize_life_cycle,custom_actions,work_package_subject_generation,project_creation_wizard,custom_field_hierarchies,internal_comments,portfolio_management"
+OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,resource_management,calculated_values,baseline_comparison,team_planner_view,work_package_sharing,placeholder_users,customize_life_cycle,custom_actions,work_package_subject_generation,project_creation_wizard,custom_field_hierarchies,internal_comments,portfolio_management,define_custom_style"
 ```
 
 - 이 설정은 환경변수나 `config/configuration.yml`로만 바꿀 수 있고 관리자 화면에서는 바꿀 수 없습니다.
@@ -29,6 +29,7 @@ OPENPROJECT_UNLOCKED__FEATURES="xwiki_integration,time_entry_time_restrictions,r
 - [프로젝트 시작 요청](features/project_creation_wizard.md)은 프로젝트 관리자가 단계별로 프로젝트 정보를 채워 제출하게 합니다.
 - [사용자 정의 필드 계층](features/custom_field_hierarchies.md)은 부서·분류처럼 트리 구조 값을 갖는 사용자 정의 필드를 만듭니다.
 - [포트폴리오 관리](features/portfolio_management.md)는 여러 프로젝트를 포트폴리오와 프로그램으로 묶어 관리합니다.
+- [디자인](features/define_custom_style.md)은 테마, 색상, 로고, 파비콘, PDF 내보내기 스타일을 조직에 맞게 바꿉니다. 기능 이름은 `define_custom_style`입니다.
 
 ### 작업 패키지 내부 코멘트
 

@@ -18,6 +18,7 @@ files=(
   spec/requests/projects/settings/unlocked_creation_wizard_spec.rb
   spec/requests/admin/settings/unlocked_custom_field_hierarchies_spec.rb
   spec/requests/portfolios/unlocked_portfolio_management_spec.rb
+  spec/requests/custom_styles/unlocked_custom_style_spec.rb
   modules/costs/spec/models/time_entry_spec.rb
   modules/costs/spec/requests/admin/time_settings_spec.rb
   modules/costs/spec/contracts/time_entries/*_spec.rb
